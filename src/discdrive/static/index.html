@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f8fafd">
+  <meta name="description" content="DiscDrive: a lightweight Discord-backed drive.">
+  <title>DiscDrive</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&display=swap" rel="stylesheet">
+  <link href="https://cdn.jsdelivr.net/npm/beercss@3/dist/cdn/beer.min.css" rel="stylesheet">
+  <link href="/static/app.css" rel="stylesheet">
+</head>
+<body>
+<script src="/static/theme.js"></script>
+
+<header class="app-bar">
+  <button id="menuBtn" class="circle transparent mobile-only" aria-label="Open navigation"><i>menu</i></button>
+  <a class="brand" href="#/" aria-label="DiscDrive home">
+    <span class="brand-mark"><i>cloud</i></span>
+    <span class="brand-name">DiscDrive</span>
+  </a>
+  <div class="search-wrap" role="search">
+    <i class="search-icon">search</i>
+    <input id="searchInput" type="search" placeholder="Search in DiscDrive" aria-label="Search in DiscDrive" autocomplete="off" spellcheck="false">
+    <button id="clearSearch" class="circle transparent small hidden" aria-label="Clear search"><i>close</i></button>
+  </div>
+  <div class="app-actions">
+    <button id="themeBtn" class="circle transparent" aria-label="Toggle theme" title="Toggle light/dark theme"><i>dark_mode</i></button>
+    <button id="statsBtn" class="circle transparent" aria-label="Storage statistics" title="Storage"><i>pie_chart</i></button>
+    <button id="newFolderBtn" class="button fill" title="New folder"><i>create_new_folder</i><span class="label-text">New folder</span></button>
+    <button id="uploadBtn" class="button" title="Upload files"><i>upload</i><span class="label-text">Upload</span></button>
+  </div>
+</header>
+
+<div class="app-shell">
+  <div id="scrim" class="scrim"></div>
+
+  <aside id="sidebar" class="sidebar">
+    <div class="sidebar-head">
+      <span class="sidebar-title">DiscDrive</span>
+      <button id="closeSidebar" class="circle transparent mobile-only" aria-label="Close navigation"><i>close</i></button>
+    </div>
+    <nav class="side-nav">
+      <button class="nav-item active" data-nav="drive" type="button">
+        <i>hard_drive</i><span>My Drive</span>
+      </button>
+      <button class="nav-item" data-nav="stats" type="button">
+        <i>insights</i><span>Storage</span>
+      </button>
+      <a class="nav-item" href="/api/docs" target="_blank" rel="noreferrer">
+        <i>api</i><span>API docs</span>
+      </a>
+    </nav>
+
+    <div class="storage-card">
+      <div class="storage-card-head">
+        <span>Storage</span>
+        <span id="storageBadge" class="badge">—</span>
+      </div>
+      <div id="storageBarWrap" class="storage-bar hidden">
+        <progress id="storageBar" max="100" value="0"></progress>
+      </div>
+      <p id="storageText">Loading…</p>
+      <button id="storageDetails" class="storage-details" type="button">Details</button>
+    </div>
+
+    <div class="sidebar-foot">
+      <span id="appVersion">DiscDrive</span>
+    </div>
+  </aside>
+
+  <main class="content">
+    <div id="setupBanner" class="banner warning hidden">
+      <i>warning</i>
+      <div>
+        <strong>Setup required.</strong>
+        Add at least one <code>DISCORD_WEBHOOKS</code> URL to <code>.env</code> and restart the server.
+      </div>
+    </div>
+
+    <div class="toolbar">
+      <div id="breadcrumbs" class="breadcrumbs" aria-label="Breadcrumb"></div>
+      <div class="toolbar-actions">
+        <button id="viewBtn" class="circle transparent" title="Toggle grid/list" aria-label="Toggle grid or list view"><i>grid_view</i></button>
+        <button id="sortBtn" class="button text" title="Sort" aria-label="Sort items"><i>sort</i><span id="sortLabel">Name</span></button>
+      </div>
+    </div>
+
+    <div id="selectionBar" class="selection-bar hidden">
+      <span id="selectionCount">0 selected</span>
+      <div class="selection-actions">
+        <button id="downloadSelected" class="button text" type="button"><i>download</i><span>Download</span></button>
+        <button id="moveSelected" class="button text" type="button"><i>drive_file_move</i><span>Move</span></button>
+        <button id="deleteSelected" class="button text danger" type="button"><i>delete</i><span>Delete</span></button>
+        <button id="clearSelection" class="circle transparent" type="button" aria-label="Clear selection"><i>close</i></button>
+      </div>
+    </div>
+
+    <div id="searchSummary" class="search-summary hidden"></div>
+
+    <div id="dropZone" class="drop-zone">
+      <div id="dropOverlay" class="drop-overlay hidden">
+        <i>cloud_upload</i>
+        <strong>Drop files to upload</strong>
+        <span>They will be added to this folder</span>
+      </div>
+
+      <div id="fileArea" class="file-area grid" role="list"></div>
+
+      <div id="emptyState" class="empty-state hidden">
+        <div class="empty-icon"><i>folder_open</i></div>
+        <h2 id="emptyTitle">This folder is empty</h2>
+        <p id="emptyText">Upload files or create a folder to get started.</p>
+        <div class="empty-actions">
+          <button id="emptyUpload" class="button" type="button"><i>upload</i><span>Upload files</span></button>
+          <button id="emptyFolder" class="button fill" type="button"><i>create_new_folder</i><span>New folder</span></button>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<div id="uploadPanel" class="upload-panel hidden" aria-live="polite">
+  <div class="upload-head">
+    <strong id="uploadTitle">Uploads</strong>
+    <div class="upload-head-actions">
+      <button id="uploadClear" class="circle transparent small hidden" type="button" aria-label="Clear finished uploads"><i>close</i></button>
+      <button id="uploadToggle" class="circle transparent small" type="button" aria-label="Collapse uploads"><i>expand_more</i></button>
+    </div>
+  </div>
+  <div id="uploadList" class="upload-list"></div>
+</div>
+
+<div id="snackbar" class="snackbar hidden" role="status" aria-live="polite">
+  <span id="snackbarText"></span>
+  <button id="snackbarAction" class="text hidden" type="button"></button>
+</div>
+
+<div id="contextMenu" class="context-menu hidden" role="menu">
+  <button data-action="open" role="menuitem" type="button"><i>open_in_new</i> Open</button>
+  <button data-action="download" role="menuitem" type="button"><i>download</i> Download</button>
+  <button data-action="rename" role="menuitem" type="button"><i>edit</i> Rename</button>
+  <button data-action="move" role="menuitem" type="button"><i>drive_file_move</i> Move</button>
+  <button data-action="delete" role="menuitem" class="danger" type="button"><i>delete</i> Delete</button>
+</div>
+
+<div id="sortMenu" class="context-menu hidden" role="menu">
+  <button data-sort="name" role="menuitem" type="button"><i>sort_by_alpha</i> Name</button>
+  <button data-sort="modified" role="menuitem" type="button"><i>schedule</i> Last modified</button>
+  <button data-sort="size" role="menuitem" type="button"><i>data_usage</i> Size</button>
+  <button data-sort="type" role="menuitem" type="button"><i>category</i> Type</button>
+</div>
+
+<dialog id="folderDialog" class="modal">
+  <form id="folderForm" method="dialog">
+    <h2>New folder</h2>
+    <div class="field label border">
+      <input id="folderName" name="name" type="text" maxlength="255" required autocomplete="off">
+      <label>Folder name</label>
+    </div>
+    <div class="dialog-actions">
+      <button type="button" class="button text" data-close>Cancel</button>
+      <button type="submit" class="button">Create</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="renameDialog" class="modal">
+  <form id="renameForm" method="dialog">
+    <h2>Rename</h2>
+    <div class="field label border">
+      <input id="renameName" name="name" type="text" maxlength="255" required autocomplete="off">
+      <label>Name</label>
+    </div>
+    <div class="dialog-actions">
+      <button type="button" class="button text" data-close>Cancel</button>
+      <button type="submit" class="button">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="moveDialog" class="modal wide">
+  <form id="moveForm" method="dialog">
+    <h2>Move to folder</h2>
+    <div id="moveBreadcrumbs" class="move-breadcrumbs"></div>
+    <div id="moveList" class="move-list"></div>
+    <div class="dialog-actions">
+      <button type="button" class="button text" data-close>Cancel</button>
+      <button type="submit" class="button" id="moveConfirm">Move here</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="deleteDialog" class="modal">
+  <form method="dialog">
+    <h2>Delete?</h2>
+    <p id="deleteText"></p>
+    <div class="dialog-actions">
+      <button type="button" class="button text" data-close>Cancel</button>
+      <button type="button" class="button danger-fill" id="deleteConfirm">Delete</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="statsDialog" class="modal wide">
+  <div class="dialog-head">
+    <h2>Storage</h2>
+    <button type="button" class="circle transparent" data-close aria-label="Close"><i>close</i></button>
+  </div>
+  <div id="statsContent" class="stats-content"></div>
+</dialog>
+
+<dialog id="previewDialog" class="preview">
+  <div class="preview-head">
+    <div class="preview-title">
+      <i id="previewIcon">description</i>
+      <div class="preview-titles">
+        <strong id="previewName"></strong>
+        <span id="previewMeta"></span>
+      </div>
+    </div>
+    <div class="preview-actions">
+      <a id="previewDownload" class="button text" href="#"><i>download</i><span class="label-text">Download</span></a>
+      <button type="button" class="circle transparent" data-close aria-label="Close preview"><i>close</i></button>
+    </div>
+  </div>
+  <div id="previewBody" class="preview-body"></div>
+</dialog>
+
+<input id="fileInput" type="file" multiple hidden>
+<script type="module" src="/static/app.js"></script>
+</body>
+</html>

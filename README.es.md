@@ -1,0 +1,294 @@
+# DiscDrive
+
+Un drive pequeño y autoalojado que usa Discord como backend de almacenamiento.
+Explora, sube, previsualiza, mueve y elimina archivos desde una interfaz web con
+diseño Material similar a Google Drive, o sincroniza carpetas con la línea de
+comandos `ddrive`. Los metadatos viven en SQLite; los bytes viven en canales de
+Discord como adjuntos divididos en fragmentos (chunks).
+
+[English](README.md) · [Documentación de la API](http://localhost:9393/api/docs)
+
+## Qué hace
+
+| Área | Funciones |
+| --- | --- |
+| **Archivos** | Subir, descargar, renombrar, mover y eliminar archivos y carpetas. Árbol virtual de carpetas y operaciones recursivas. |
+| **Navegación** | Vistas de cuadrícula y lista, migas de pan, orden por nombre, fecha, tamaño o tipo. Adaptable a teléfonos, tabletas y escritorio. |
+| **Búsqueda** | Búsqueda en todo el drive desde el servidor, mostrando la ruta de cada resultado. |
+| **Vista previa** | Imágenes, vídeo, audio, PDF y texto/código en el navegador. Peticiones HTTP por rangos para avanzar en vídeos y audio. |
+| **Organización** | Selección múltiple, arrastrar y soltar para mover entre carpetas, y arrastrar archivos del escritorio para subirlos. |
+| **Gestión** | Estadísticas de almacenamiento, uso por canal, cuota blanda, progreso de subida y descarga ZIP de carpetas o selecciones. |
+| **Tema** | Tema Material claro/oscuro; sigue la preferencia del dispositivo salvo que se cambie a mano. |
+
+DiscDrive es pequeño a propósito: un proceso FastAPI, un archivo SQLite, sin cola
+de trabajadores, sin ORM y sin paso de compilación del frontend.
+
+## Cómo funciona
+
+1. La interfaz (o la CLI) envía un archivo al servidor FastAPI.
+2. El servidor lo divide en fragmentos (20 MB por defecto) y sube cada fragmento
+   mediante uno de tus webhooks de Discord.
+3. SQLite guarda el árbol virtual y una fila por fragmento con su canal, mensaje
+   y URL del adjunto.
+4. Las descargas se transmiten fragmento a fragmento desde la CDN de Discord. Los
+   rangos HTTP se traducen a los fragmentos correspondientes, así que se puede
+   avanzar en vídeos y audio.
+5. Si hay un token de bot configurado, se renuevan las URLs firmadas caducadas y
+   se borran los mensajes de Discord al eliminar archivos.
+
+## Tecnologías
+
+- Python 3.11+ con FastAPI y Uvicorn
+- SQLite mediante `aiosqlite` (modo WAL), sin migraciones
+- `httpx` para la API REST de Discord
+- HTML, CSS y módulos ES sin compilación
+- [Beercss](https://www.jsdelivr.com/package/npm/beercss) y Material Symbols
+  desde una CDN, más una hoja de estilos propia
+- `uv` para dependencias; `pytest` y `ruff` para las comprobaciones
+
+## Preparar Discord
+
+Necesitas un servidor de Discord donde puedas crear webhooks.
+
+1. Crea uno o varios canales de texto. Más canales reparten los fragmentos y
+   permiten subidas en paralelo.
+2. En cada canal: **Editar canal → Integraciones → Webhooks → Nuevo webhook** y
+   copia la URL.
+3. Escribe las URLs en `.env`, separadas por comas:
+
+   ```env
+   DISCORD_WEBHOOKS=https://discord.com/api/webhooks/123/abc,https://discord.com/api/webhooks/456/def
+   ```
+
+4. **Muy recomendado:** crea un bot, invítalo al servidor y dale **Ver canales**,
+   **Leer historial de mensajes** y **Gestionar mensajes** en esos canales. Pon su
+   token en `DISCORD_BOT_TOKEN`. El bot permite renovar las URLs caducadas y
+   borrar los mensajes al eliminar archivos. No necesita el intent de contenido
+   de mensajes.
+
+Sin token de bot DiscDrive sigue funcionando, pero las URLs de los adjuntos de
+Discord están firmadas y caducan: los archivos antiguos pueden dejar de
+descargarse, y al borrar un archivo sus fragmentos se quedan en Discord.
+
+## Inicio rápido
+
+```bash
+git clone https://github.com/Violet2Luna/DiscDrive.git
+cd DiscDrive
+cp .env.example .env
+# edita .env y define DISCORD_WEBHOOKS (y opcionalmente DISCORD_BOT_TOKEN)
+uv sync
+uv run python -m discdrive
+```
+
+Abre <http://localhost:9393>. La documentación de la API está en
+<http://localhost:9393/api/docs>.
+
+Para desarrollo con recarga automática:
+
+```bash
+uv run uvicorn app:app --reload --port 9393
+```
+
+Comprobaciones:
+
+```bash
+uv run ruff check src tests app.py
+uv run pytest
+```
+
+## Configuración
+
+Todo se configura con variables de entorno, también desde `.env`.
+
+| Variable | Por defecto | Descripción |
+| --- | --- | --- |
+| `DISCORD_WEBHOOKS` | vacío | **Obligatorio.** URLs de webhook separadas por comas. |
+| `DISCORD_BOT_TOKEN` | vacío | Token de bot opcional para renovar URLs y borrar mensajes. |
+| `HOST` | `0.0.0.0` | Dirección de escucha de `python -m discdrive` y `app.py`. |
+| `PORT` | `9393` | Puerto HTTP. |
+| `LOG_LEVEL` | `info` | `critical`, `error`, `warning`, `info`, `debug` o `trace`. |
+| `DATA_DIR` | `./var` | Base de datos SQLite y directorio temporal de archivos ZIP. |
+| `AUTH` | vacío | Autenticación HTTP Basic opcional con formato `usuario:contraseña`. |
+| `DISCORD_CHUNK_MB` | `20` | Tamaño de fragmento en MB (1–24). El límite de webhook de Discord es 25 MB. |
+| `DISCORD_UPLOAD_CONCURRENCY` | `3` | Fragmentos de un mismo archivo subidos a la vez (1–16). |
+| `DISCORD_TIMEOUT` | `120` | Tiempo máximo de una petición a Discord, en segundos. |
+| `QUOTA_GB` | `0` | Cuota blanda en GB; `0` significa sin límite. |
+| `MAX_UPLOAD_MB` | `0` | Límite por archivo en MB; `0` significa sin límite. |
+| `ARCHIVE_MAX_MB` | `4096` | Tamaño máximo de un ZIP generado por la interfaz. |
+| `DISCORD_API` | `https://discord.com/api/v10` | URL base de la API, para proxies compatibles. |
+| `DELETE_ORPHANS` | `true` | Borra mensajes de Discord al eliminar archivos; requiere token de bot. |
+
+`QUOTA_GB` y `MAX_UPLOAD_MB` son comprobaciones blandas de DiscDrive; Discord no
+las aplica.
+
+## Línea de comandos
+
+El script `ddrive` y `python app.py` exponen los mismos comandos. La CLI habla
+directamente con Discord y SQLite, así que el servidor web no necesita estar
+encendido. Usa el mismo `DATA_DIR` que el servidor.
+
+```bash
+# Subir un archivo
+ddrive up ./informe.pdf /documentos/informe.pdf
+
+# Subir una carpeta de forma recursiva (se crea la carpeta remota si falta)
+ddrive up ./fotos /copias/fotos
+
+# Descargar un archivo o una carpeta completa
+ddrive down /documentos/informe.pdf ./informe.pdf
+ddrive down /copias/fotos ./restaurado
+
+# Inspeccionar y gestionar el árbol remoto
+ddrive ls /
+ddrive ls -l /copias
+ddrive mkdir /copias/2026
+ddrive rm /copias/antiguo -y
+ddrive stats
+```
+
+Opciones útiles:
+
+| Comando | Opción | Significado |
+| --- | --- | --- |
+| `up` | `--no-overwrite` | Omite los archivos que ya existen en remoto. |
+| `up`, `down` | `--dry-run` | Muestra lo que haría sin transferir nada. |
+| `down` | `--no-overwrite` | Omite los archivos locales que ya existen. |
+| `rm` | `-y`, `--yes` | No pide confirmación. |
+| global | `--env RUTA` | Lee un archivo `.env` concreto. |
+| global | `--data-dir RUTA` | Sobrescribe `DATA_DIR` para este comando. |
+
+Las rutas remotas son siempre absolutas desde la raíz del drive (`/` es “Mi
+unidad”). Las rutas locales relativas se resuelven desde el directorio actual.
+Los enlaces simbólicos se omiten. Los archivos remotos existentes se reemplazan
+por defecto.
+
+Los mismos comandos funcionan a través del archivo de entrada, por ejemplo
+`python app.py up ./fotos /copias/fotos`.
+
+## Docker
+
+```bash
+cp .env.example .env
+# edita .env
+docker compose up --build
+```
+
+Abre <http://localhost:9393>. La base de datos y los archivos temporales viven
+en el volumen `discdrive-data`, montado en `/data`. Define `DISCDRIVE_PORT` para
+cambiar el puerto publicado en el host.
+
+Sin Compose:
+
+```bash
+docker build -t discdrive .
+docker run --rm -p 9393:9393 --env-file .env -v discdrive-data:/data discdrive
+```
+
+## systemd
+
+Se incluye una unidad en [`discdrive.service`](discdrive.service). Asume que la
+aplicación vive en `/opt/discdrive`, se ejecuta como el usuario `discdrive` y
+guarda los datos en `/var/lib/discdrive`:
+
+```bash
+sudo useradd --system --home /opt/discdrive --shell /usr/sbin/nologin discdrive
+sudo install -d -o discdrive -g discdrive /opt/discdrive /var/lib/discdrive
+sudo rsync -a --exclude .venv --exclude var --exclude .env ./ /opt/discdrive/
+sudo cp .env /opt/discdrive/.env
+sudo chown discdrive:discdrive /opt/discdrive/.env
+sudo -u discdrive uv sync --project /opt/discdrive
+sudo cp discdrive.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now discdrive
+```
+
+La unidad fuerza `DATA_DIR` a `/var/lib/discdrive` y protege el resto del sistema
+de archivos. Si mueves la aplicación, actualiza `WorkingDirectory`, las rutas y
+`ReadWritePaths`. Registros: `journalctl -u discdrive -f`.
+
+Pon un proxy inverso con TLS (Caddy, nginx, Traefik) delante antes de exponer el
+servicio fuera de una red de confianza.
+
+## API
+
+La interfaz usa la misma API JSON documentada en `/api/docs`:
+
+| Método | Ruta | Uso |
+| --- | --- | --- |
+| `GET` | `/api/health` | Comprobación de salud; siempre accesible sin auth. |
+| `GET` | `/api/config` | Resumen público de configuración, sin secretos. |
+| `GET` | `/api/nodes?parent_id=root` | Lista una carpeta con su ruta. |
+| `GET` | `/api/nodes/{id}` | Obtiene un elemento y su ruta. |
+| `POST` | `/api/folders` | Crea una carpeta. |
+| `PATCH` | `/api/nodes/{id}` | Renombra y/o mueve un elemento. |
+| `DELETE` | `/api/nodes/{id}` | Elimina un elemento y su contenido. |
+| `POST` | `/api/upload` | Subida multipart (`file`, `parent_id`, `overwrite`). |
+| `GET` | `/api/files/{id}/download` | Descarga con soporte de rangos. |
+| `GET` | `/api/files/{id}/preview` | Los mismos bytes con disposición `inline`. |
+| `GET` | `/api/search?q=...` | Busca por nombre. |
+| `GET` | `/api/stats` | Estadísticas del drive y de cada canal. |
+| `GET` | `/api/archive?ids=a,b` | ZIP de archivos y carpetas. |
+
+Si defines `AUTH`, todas las rutas excepto `/api/health` piden autenticación HTTP
+Basic. El navegador muestra el diálogo de credenciales; la CLI no se ve afectada
+porque no usa la API HTTP.
+
+## Estructura del proyecto
+
+```
+app.py                    entrada para uvicorn y python app.py
+src/discdrive/
+  __main__.py             python -m discdrive
+  api.py                  endpoints REST
+  cli.py                  up/down/ls/mkdir/rm/stats
+  config.py               configuración por entorno
+  db.py                   esquema y consultas SQLite
+  discord.py              subidas por webhook, renovación y borrado con bot
+  errors.py               excepciones convertidas a códigos HTTP
+  main.py                 aplicación FastAPI, archivos estáticos y errores
+  middleware.py           autenticación Basic y cabeceras de seguridad
+  storage.py              árbol, fragmentos, streaming y archivos ZIP
+  utils.py                nombres, tipos MIME, rangos y formato
+  static/                 HTML, tema, CSS y frontend en módulos ES
+tests/                    pruebas unitarias y de la API
+```
+
+Los fragmentos remotos se llaman `<nombre>.part001.<ext>` cuando un archivo
+necesita más de un fragmento. Las entradas del ZIP usan el formato
+`<carpeta>/<ruta>` y nombres únicos en el primer nivel si dos elementos
+seleccionados se llaman igual.
+
+## Límites y advertencias
+
+- **Usa HTTPS con `AUTH`.** HTTP Basic sobre HTTP plano expone la contraseña a
+  cualquiera en la red. DiscDrive no termina TLS; usa un proxy inverso.
+- **El token de bot importa para almacenamiento a largo plazo.** Las URLs
+  firmadas de Discord caducan. Sin `DISCORD_BOT_TOKEN`, los archivos antiguos
+  pueden fallar al descargarse y los archivos eliminados dejan sus mensajes. Con
+  `DELETE_ORPHANS=true` (por defecto) y un token de bot, DiscDrive pide a Discord
+  que borre esos mensajes.
+- **Discord no es un destino de copia de seguridad.** Discord puede eliminar
+  contenido, cambiar límites de peticiones o cerrar cuentas. Mantén otra copia de
+  lo importante. No uses DiscDrive para contenido ilegal ni para evadir los
+  términos de Discord.
+- **Sin cifrado.** Los archivos se suben tal cual. Discord y cualquiera con
+  acceso a los canales puede leerlos. No hay cifrado de extremo a extremo.
+- **Las URLs de webhook son secretos.** Quien tenga una URL de webhook puede
+  publicar en ese canal. Trátalas como contraseñas y no subas `.env` al
+  repositorio.
+- **La interfaz carga CSS y fuentes desde una CDN.** Si necesitas un despliegue
+  sin Internet, descarga Beercss, Material Symbols y Roboto, y cambia los enlaces
+  de `static/index.html`.
+- **No es un servicio de Internet.** No hay cuentas, permisos por usuario ni
+  registro de auditoría. Úsalo en una red de confianza o detrás de un proxy con
+  autenticación.
+- **Límites blandos.** La cuota y el límite por archivo los comprueba DiscDrive,
+  no Discord. Varias subidas simultáneas pueden superar la cuota brevemente.
+- **Los ZIP son temporales.** Se escriben en `DATA_DIR/tmp` y se eliminan tras la
+  respuesta. Las selecciones grandes necesitan espacio libre en disco local y
+  pueden tardar porque cada fragmento se descarga de Discord.
+
+## Licencia
+
+MIT. Consulta [LICENSE](LICENSE).

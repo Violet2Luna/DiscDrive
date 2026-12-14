@@ -1,0 +1,32 @@
+[Unit]
+Description=DiscDrive, a Discord-backed drive
+Documentation=https://github.com/Violet2Luna/DiscDrive
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=discdrive
+Group=discdrive
+WorkingDirectory=/opt/discdrive
+EnvironmentFile=/opt/discdrive/.env
+Environment=DATA_DIR=/var/lib/discdrive
+Environment=HOST=0.0.0.0
+Environment=PORT=9393
+ExecStart=/opt/discdrive/.venv/bin/python -m discdrive
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=20
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ReadWritePaths=/var/lib/discdrive
+
+[Install]
+WantedBy=multi-user.target

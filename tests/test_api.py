@@ -1,0 +1,157 @@
+from __future__ import annotations
+
+import base64
+import io
+import json
+import zipfile
+
+from fastapi.testclient import TestClient
+
+from discdrive.main import create_app
+from tests.conftest import FakeDiscord, make_settings
+
+
+def auth_header(user: str, password: str) -> dict[str, str]:
+    token = base64.b64encode(f"{user}:{password}".encode()).decode()
+    return {"Authorization": f"Basic {token}"}
+
+
+def test_upload_browse_preview_and_delete(tmp_path):
+    settings = make_settings(tmp_path)
+    app = create_app(settings)
+    with TestClient(app) as client:
+        fake = FakeDiscord()
+        app.state.discord = fake
+        app.state.storage.discord = fake
+
+        health = client.get("/api/health")
+        assert health.status_code == 200
+        assert health.json()["configured"] is True
+
+        config = client.get("/api/config").json()
+        assert config["webhooks"] == 1
+        assert config["bot"] is True
+        serialized = json.dumps(config)
+        assert "/api/webhooks/" not in serialized
+        assert "bot-token" not in serialized
+
+        folder = client.post("/api/folders", json={"name": "docs", "parent_id": "root"})
+        assert folder.status_code == 201
+        folder_id = folder.json()["node"]["id"]
+
+        upload = client.post(
+            "/api/upload",
+            files={"file": ("hello.txt", b"hello world", "text/plain")},
+            data={"parent_id": folder_id},
+        )
+        assert upload.status_code == 201
+        node_id = upload.json()["node"]["id"]
+
+        listing = client.get("/api/nodes", params={"parent_id": folder_id}).json()
+        assert [item["name"] for item in listing["items"]] == ["hello.txt"]
+        assert listing["path"][-1]["id"] == folder_id
+
+        download = client.get(f"/api/files/{node_id}/download")
+        assert download.status_code == 200
+        assert download.content == b"hello world"
+        assert "attachment" in download.headers["content-disposition"]
+
+        preview = client.get(
+            f"/api/files/{node_id}/preview", headers={"Range": "bytes=0-4"}
+        )
+        assert preview.status_code == 206
+        assert preview.content == b"hello"
+        assert preview.headers["content-range"] == "bytes 0-4/11"
+
+        search = client.get("/api/search", params={"q": "hello"}).json()
+        assert search["items"][0]["path"] == "My Drive/docs/hello.txt"
+
+        stats = client.get("/api/stats").json()
+        assert stats["file_count"] == 1
+        assert stats["used_bytes"] == 11
+
+        renamed = client.patch(
+            f"/api/nodes/{node_id}", json={"name": "renamed.txt"}
+        )
+        assert renamed.status_code == 200
+        assert renamed.json()["node"]["name"] == "renamed.txt"
+
+        archive = client.get("/api/archive", params={"ids": folder_id})
+        assert archive.status_code == 200
+        with zipfile.ZipFile(io.BytesIO(archive.content)) as bundle:
+            assert bundle.read("docs/renamed.txt") == b"hello world"
+
+        deleted = client.delete(f"/api/nodes/{node_id}")
+        assert deleted.status_code == 200
+        assert deleted.json()["deleted"] == 1
+        assert client.get(f"/api/files/{node_id}/download").status_code == 404
+
+
+def test_basic_auth_and_security_headers(tmp_path):
+    settings = make_settings(tmp_path, auth="alice:secret")
+    app = create_app(settings)
+    with TestClient(app) as client:
+        assert client.get("/api/health").status_code == 200
+        blocked = client.get("/api/config")
+        assert blocked.status_code == 401
+        assert blocked.headers["www-authenticate"].startswith("Basic")
+
+        allowed = client.get("/api/config", headers=auth_header("alice", "secret"))
+        assert allowed.status_code == 200
+
+        index = client.get("/", headers=auth_header("alice", "secret"))
+        assert index.status_code == 200
+        assert "Content-Security-Policy" in index.headers
+        assert "script-src 'self';" in index.headers["content-security-policy"]
+        assert index.headers["x-content-type-options"] == "nosniff"
+
+        docs = client.get("/api/docs", headers=auth_header("alice", "secret"))
+        assert docs.status_code == 200
+        assert "swagger-ui" in docs.text
+        assert "https://cdn.jsdelivr.net" in docs.headers["content-security-policy"]
+
+        wrong = client.get("/api/config", headers=auth_header("alice", "nope"))
+        assert wrong.status_code == 401
+
+
+def test_upload_requires_webhooks(tmp_path):
+    settings = make_settings(tmp_path, webhooks=())
+    app = create_app(settings)
+    with TestClient(app) as client:
+        page = client.get("/")
+        assert page.status_code == 200
+        assert client.get("/api/health").json()["configured"] is False
+        response = client.post(
+            "/api/upload",
+            files={"file": ("hello.txt", b"hello", "text/plain")},
+        )
+        assert response.status_code == 400
+        assert "webhook" in response.json()["detail"].lower()
+
+
+def test_head_suffix_range_and_unsatisfiable_range(tmp_path):
+    settings = make_settings(tmp_path)
+    app = create_app(settings)
+    with TestClient(app) as client:
+        fake = FakeDiscord()
+        app.state.storage.discord = fake
+
+        node = client.post(
+            "/api/upload",
+            files={"file": ("digits.bin", b"0123456789", "application/octet-stream")},
+        ).json()["node"]
+        url = f"/api/files/{node['id']}/download"
+
+        head = client.head(url)
+        assert head.status_code == 200
+        assert head.headers["content-length"] == "10"
+        assert head.content == b""
+
+        suffix = client.get(url, headers={"Range": "bytes=-3"})
+        assert suffix.status_code == 206
+        assert suffix.content == b"789"
+        assert suffix.headers["content-range"] == "bytes 7-9/10"
+
+        bad = client.get(url, headers={"Range": "bytes=50-60"})
+        assert bad.status_code == 416
+        assert bad.headers["content-range"] == "bytes */10"

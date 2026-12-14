@@ -1,0 +1,21 @@
+services:
+  discdrive:
+    build: .
+    image: discdrive:latest
+    container_name: discdrive
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      HOST: 0.0.0.0
+      PORT: "9393"
+      DATA_DIR: /data
+    ports:
+      - "${DISCDRIVE_PORT:-9393}:9393"
+    volumes:
+      - discdrive-data:/data
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  discdrive-data:
