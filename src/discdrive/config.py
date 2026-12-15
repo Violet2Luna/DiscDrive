@@ -73,6 +73,10 @@ class Settings:
     archive_max_mb: int
     discord_api: str
     delete_orphans: bool
+    webhook_username: str = ""
+    webhook_avatar_url: str = ""
+    bot_gateway: bool = True
+    bot_presence_text: str = ""
 
     @property
     def chunk_bytes(self) -> int:
@@ -93,6 +97,13 @@ class Settings:
     @property
     def webhook_count(self) -> int:
         return len(self.webhooks)
+
+    @property
+    def effective_upload_concurrency(self) -> int:
+        """Parallel uploads: never fewer than one per webhook (capped at 16)."""
+        if not self.webhooks:
+            return self.upload_concurrency
+        return min(16, max(self.upload_concurrency, len(self.webhooks)))
 
     @property
     def configured(self) -> bool:
@@ -120,11 +131,13 @@ class Settings:
             "version": VERSION,
             "configured": self.configured,
             "webhooks": self.webhook_count,
+            "webhook_username": self.webhook_username or None,
             "bot": self.has_bot,
             "auth": self.auth_enabled,
             "chunk_mb": self.chunk_mb,
             "chunk_bytes": self.chunk_bytes,
             "upload_concurrency": self.upload_concurrency,
+            "effective_upload_concurrency": self.effective_upload_concurrency,
             "quota_bytes": self.quota_bytes,
             "max_upload_bytes": self.max_upload_bytes,
             "archive_max_bytes": self.archive_max_bytes,
@@ -137,7 +150,7 @@ def build_settings() -> Settings:
     _load_env()
 
     host = _str("HOST", "0.0.0.0")
-    port = _int("PORT", 9393, 1, 65535)
+    port = _int("PORT", 3000, 1, 65535)
     log_level = _str("LOG_LEVEL", "info").lower()
     if log_level not in _LOG_LEVELS:
         raise ValueError(f"LOG_LEVEL must be one of {sorted(_LOG_LEVELS)}")
@@ -154,6 +167,16 @@ def build_settings() -> Settings:
     for hook in webhooks:
         if not hook.startswith(("http://", "https://")):
             raise ValueError("DISCORD_WEBHOOKS entries must start with http:// or https://")
+
+    webhook_username = _str("DISCORD_WEBHOOK_USERNAME")
+    if len(webhook_username) > 80:
+        raise ValueError("DISCORD_WEBHOOK_USERNAME must be at most 80 characters")
+    webhook_avatar_url = _str("DISCORD_WEBHOOK_AVATAR_URL")
+    if webhook_avatar_url and not webhook_avatar_url.startswith(("http://", "https://")):
+        raise ValueError("DISCORD_WEBHOOK_AVATAR_URL must start with http:// or https://")
+    bot_presence_text = _str("DISCORD_BOT_PRESENCE")
+    if len(bot_presence_text) > 128:
+        raise ValueError("DISCORD_BOT_PRESENCE must be at most 128 characters")
 
     auth = _str("AUTH")
     if auth and ":" not in auth:
@@ -176,6 +199,10 @@ def build_settings() -> Settings:
         archive_max_mb=_int("ARCHIVE_MAX_MB", 4096, 0),
         discord_api=_str("DISCORD_API", "https://discord.com/api/v10").rstrip("/"),
         delete_orphans=_bool("DELETE_ORPHANS", True),
+        webhook_username=webhook_username,
+        webhook_avatar_url=webhook_avatar_url,
+        bot_gateway=_bool("DISCORD_BOT_GATEWAY", True),
+        bot_presence_text=bot_presence_text,
     )
 
 

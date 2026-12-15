@@ -7,6 +7,7 @@ import logging
 import math
 import os
 import tempfile
+import time
 import uuid
 import zipfile
 from collections.abc import AsyncIterator, Callable, Sequence
@@ -41,6 +42,7 @@ logger = logging.getLogger("discdrive.storage")
 
 ProgressCallback = Callable[[int, int | None], None]
 _REFRESH_AFTER_SECONDS = 12 * 60 * 60
+_UPLOAD_HISTORY_SECONDS = 300.0
 
 
 class StorageService:
@@ -48,9 +50,135 @@ class StorageService:
         self.settings = settings
         self.db = db
         self.discord = discord
+        self._hook_cursor = 0
+        self._upload_progress: dict[str, dict[str, Any]] = {}
+        try:
+            import inspect
+
+            params = inspect.signature(discord.upload_chunk).parameters
+            self._supports_webhook_arg = "webhook" in params or any(
+                p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()
+            )
+        except (TypeError, ValueError):
+            self._supports_webhook_arg = False
 
     async def init(self) -> None:
         await self.db.init()
+        await self._sweep_pending_chunks()
+
+    async def _sweep_pending_chunks(self) -> None:
+        """Delete Discord messages of uploads whose process died mid-flight."""
+        pending = await self.db.pending_chunks()
+        if not pending:
+            return
+        if not self.settings.bot_token or not self.settings.delete_orphans:
+            logger.warning(
+                "%d tracked orphan chunk(s) from interrupted uploads; "
+                "they will be retried on the next startup with a bot token "
+                "and DELETE_ORPHANS enabled.",
+                len(pending),
+            )
+            return
+        logger.info("Cleaning up %d orphan chunk(s) from interrupted uploads", len(pending))
+        if await self._cleanup_chunks(pending):
+            await self.db.delete_pending_chunks()
+        else:
+            logger.warning("Orphan cleanup incomplete; journal kept for the next startup")
+
+    # -- upload progress (bytes actually confirmed by Discord) ----------
+
+    def _prune_upload_progress(self) -> None:
+        """Drop uploads that finished a while ago so the registry stays small."""
+        now = time.monotonic()
+        for key, entry in list(self._upload_progress.items()):
+            if entry["status"] == "uploading":
+                continue
+            if now - entry["_touched"] > _UPLOAD_HISTORY_SECONDS:
+                self._upload_progress.pop(key, None)
+        if len(self._upload_progress) > 200:
+            finished = sorted(
+                (entry["_touched"], key)
+                for key, entry in self._upload_progress.items()
+                if entry["status"] != "uploading"
+            )
+            for _, key in finished[: len(self._upload_progress) - 200]:
+                self._upload_progress.pop(key, None)
+
+    @staticmethod
+    def _upload_snapshot(entry: dict[str, Any]) -> dict[str, Any]:
+        total = entry["total_bytes"]
+        percent = (
+            round(min(100.0, entry["discord_bytes"] * 100.0 / total), 1)
+            if total
+            else 0.0
+        )
+        return {
+            "upload_id": entry["upload_id"],
+            "name": entry["name"],
+            "parent_id": entry["parent_id"],
+            "status": entry["status"],
+            "total_bytes": total,
+            "discord_bytes": entry["discord_bytes"],
+            "chunks_done": entry["chunks_done"],
+            "chunks_total": entry["chunks_total"],
+            "error": entry["error"],
+            "started_at": entry["started_at"],
+            "finished_at": entry["finished_at"],
+            "percent": percent,
+        }
+
+    def begin_upload_progress(
+        self,
+        upload_id: str,
+        total: int | None,
+        *,
+        name: str = "",
+        parent_id: str = "",
+    ) -> dict[str, Any]:
+        self._prune_upload_progress()
+        entry: dict[str, Any] = {
+            "upload_id": upload_id,
+            "name": name,
+            "parent_id": parent_id,
+            "status": "uploading",
+            "total_bytes": total,
+            "discord_bytes": 0,
+            "chunks_done": 0,
+            "chunks_total": (
+                math.ceil(total / self.settings.chunk_bytes) if total else 0
+            ),
+            "error": "",
+            "started_at": utcnow(),
+            "finished_at": None,
+            "_touched": time.monotonic(),
+        }
+        self._upload_progress[upload_id] = entry
+        return entry
+
+    def get_upload_progress(self, upload_id: str) -> dict[str, Any] | None:
+        entry = self._upload_progress.get(upload_id)
+        if entry is None:
+            return None
+        return self._upload_snapshot(entry)
+
+    def list_uploads(self) -> list[dict[str, Any]]:
+        """Snapshot of tracked uploads, oldest first (for resuming after reload)."""
+        self._prune_upload_progress()
+        entries = sorted(
+            self._upload_progress.values(), key=lambda item: item["_touched"]
+        )
+        return [self._upload_snapshot(entry) for entry in entries]
+
+    def finish_upload_progress(
+        self, upload_id: str, status: str, error: str = ""
+    ) -> None:
+        entry = self._upload_progress.get(upload_id)
+        if entry is not None:
+            entry["status"] = status
+            entry["error"] = error
+            entry["finished_at"] = utcnow()
+            entry["_touched"] = time.monotonic()
+            self._prune_upload_progress()
 
     # -- tree --------------------------------------------------------------
 
@@ -192,19 +320,72 @@ class StorageService:
 
     # -- upload ------------------------------------------------------------
 
-    async def _cleanup_chunks(self, chunks: Sequence[dict[str, Any]]) -> None:
-        if not chunks or not self.settings.bot_token or not self.settings.delete_orphans:
-            return
+    async def _cleanup_chunks(self, chunks: Sequence[dict[str, Any]]) -> bool:
+        """Delete chunk messages from Discord. True only if all are gone."""
+        if not chunks:
+            return True
+        if not self.settings.bot_token or not self.settings.delete_orphans:
+            return False
         semaphore = asyncio.Semaphore(5)
 
-        async def remove(chunk: dict[str, Any]) -> None:
+        async def remove(chunk: dict[str, Any]) -> bool:
             async with semaphore:
                 try:
-                    await self.discord.delete_message(chunk["channel_id"], chunk["message_id"])
+                    return bool(
+                        await self.discord.delete_message(
+                            chunk["channel_id"], chunk["message_id"]
+                        )
+                    )
                 except DiscordError as exc:
                     logger.warning("Could not delete a Discord chunk: %s", exc)
+                    return False
 
-        await asyncio.gather(*(remove(chunk) for chunk in chunks))
+        results = await asyncio.gather(*(remove(chunk) for chunk in chunks))
+        return all(results)
+
+    async def _discard_upload(
+        self, upload_id: str, results: Sequence[dict[str, Any]]
+    ) -> None:
+        """Delete an aborted upload's messages and clear its journal rows."""
+        if not self.settings.delete_orphans:
+            await self.db.delete_pending_chunks(upload_id)
+            return
+        if await self._cleanup_chunks(results):
+            await self.db.delete_pending_chunks(upload_id)
+        else:
+            logger.warning(
+                "Aborted upload %s: Discord cleanup incomplete; "
+                "journal kept for the next startup",
+                upload_id,
+            )
+
+    def _pick_webhook(self) -> str | None:
+        if not self.settings.webhooks:
+            return None
+        hook = self.settings.webhooks[self._hook_cursor % len(self.settings.webhooks)]
+        self._hook_cursor += 1
+        return hook
+
+    async def _dispatch_chunk(
+        self,
+        part: bytes,
+        filename: str,
+        *,
+        total_chunks: int,
+        index: int,
+        webhook: str | None,
+    ) -> dict[str, Any]:
+        if self._supports_webhook_arg:
+            return await self.discord.upload_chunk(
+                part,
+                filename,
+                total_chunks=total_chunks,
+                index=index,
+                webhook=webhook,
+            )
+        return await self.discord.upload_chunk(
+            part, filename, total_chunks=total_chunks, index=index
+        )
 
     async def upload(
         self,
@@ -215,6 +396,7 @@ class StorageService:
         *,
         overwrite: bool = False,
         on_progress: ProgressCallback | None = None,
+        upload_id: str | None = None,
     ) -> dict[str, Any]:
         parent = await self._require_folder(parent_id)
         clean = validate_name(name)
@@ -255,37 +437,68 @@ class StorageService:
         total = 0
         uploaded = 0
 
+        progress_entry: dict[str, Any] | None = None
+        if upload_id:
+            progress_entry = self._upload_progress.get(
+                upload_id
+            ) or self.begin_upload_progress(
+                upload_id, size, name=clean, parent_id=parent["id"]
+            )
         if on_progress:
             on_progress(0, size)
 
-        def collect(done: set[asyncio.Task[dict[str, Any]]]) -> None:
+        async def collect(done: set[asyncio.Task[dict[str, Any]]]) -> None:
             nonlocal uploaded
+            # Process every finished task first: a successful chunk in the
+            # same batch as a failed one must still be journaled/cleaned up,
+            # otherwise its Discord message becomes an untracked orphan.
+            first_error: BaseException | None = None
             for task in done:
+                if task.cancelled():
+                    continue
+                error = task.exception()
+                if error is not None:
+                    if first_error is None:
+                        first_error = error
+                    continue
                 result = task.result()
                 results.append(result)
                 uploaded += int(result["size"])
+                await self.db.add_pending_chunk(file_id, result)
+            if progress_entry is not None:
+                progress_entry["discord_bytes"] = uploaded
+                progress_entry["chunks_done"] = len(results)
             if on_progress:
                 on_progress(uploaded, size)
+            if first_error is not None:
+                raise first_error
+
+        # At least one upload in flight per webhook, so every channel works
+        # in parallel (capped by Settings.effective_upload_concurrency).
+        concurrency = self.settings.effective_upload_concurrency
 
         async def send(part: bytes) -> None:
             nonlocal index
             filename = chunk_filename(
                 clean, index, total_chunks if total_chunks is not None else 2
             )
-            while len(pending) >= self.settings.upload_concurrency:
+            while len(pending) >= concurrency:
                 done, still_pending = await asyncio.wait(
                     pending, return_when=asyncio.FIRST_COMPLETED
                 )
                 pending.clear()
                 pending.update(still_pending)
-                collect(done)
+                await collect(done)
+            webhook = self._pick_webhook()
+            current_index = index
             pending.add(
                 asyncio.create_task(
-                    self.discord.upload_chunk(
+                    self._dispatch_chunk(
                         part,
                         filename,
                         total_chunks=total_chunks or 0,
-                        index=index,
+                        index=current_index,
+                        webhook=webhook,
                     )
                 )
             )
@@ -318,27 +531,33 @@ class StorageService:
                 done, pending = await asyncio.wait(
                     pending, return_when=asyncio.FIRST_COMPLETED
                 )
-                collect(done)
-        except BaseException:
-            for task in list(pending):
-                if task.done() and not task.cancelled():
-                    try:
-                        results.append(task.result())
-                    except Exception:  # noqa: BLE001 - best-effort cleanup
-                        pass
-                else:
-                    task.cancel()
-            await asyncio.gather(*pending, return_exceptions=True)
-            await self._cleanup_chunks(results)
+                await collect(done)
+        except BaseException as exc:
+            # Do not cancel in-flight uploads: Discord may still create the
+            # message server-side, leaving an untracked orphan. Let them
+            # finish, journal the successes, then delete every chunk.
+            if pending:
+                outcomes = await asyncio.shield(
+                    asyncio.gather(*pending, return_exceptions=True)
+                )
+                for outcome in outcomes:
+                    if isinstance(outcome, dict):
+                        results.append(outcome)
+                        await self.db.add_pending_chunk(file_id, outcome)
+            await self._discard_upload(file_id, results)
+            if progress_entry is not None:
+                self.finish_upload_progress(
+                    upload_id or "", "error", str(getattr(exc, "message", exc))
+                )
             raise
 
         if size is not None and total != size:
-            await self._cleanup_chunks(results)
+            await self._discard_upload(file_id, results)
             raise BadRequest(
                 f"The upload ended after {total} bytes but {size} bytes were declared"
             )
         if total <= 0:
-            await self._cleanup_chunks(results)
+            await self._discard_upload(file_id, results)
             raise BadRequest("Empty files are not supported")
 
         results.sort(key=lambda chunk: chunk["idx"])
@@ -353,8 +572,11 @@ class StorageService:
                 replace_id=replace_id,
             )
         except Exception:
-            await self._cleanup_chunks(results)
+            await self._discard_upload(file_id, results)
             raise
+        await self.db.delete_pending_chunks(file_id)
+        if progress_entry is not None:
+            self.finish_upload_progress(upload_id or "", "done")
         if replaced:
             await self._cleanup_chunks(replaced)
         return node
@@ -446,8 +668,6 @@ class StorageService:
         return (datetime.now(UTC) - moment).total_seconds() > _REFRESH_AFTER_SECONDS
 
     async def _refresh_chunk(self, chunk: dict[str, Any]) -> str | None:
-        if not self.settings.bot_token:
-            return None
         try:
             url = await self.discord.refresh_url(
                 chunk["channel_id"], chunk["message_id"], chunk.get("attachment_id")
@@ -463,7 +683,7 @@ class StorageService:
         return url
 
     async def _chunk_url(self, chunk: dict[str, Any]) -> str:
-        if self.settings.bot_token and self._is_stale(chunk):
+        if self._is_stale(chunk):
             refreshed = await self._refresh_chunk(chunk)
             if refreshed:
                 return refreshed
@@ -487,10 +707,10 @@ class StorageService:
                         if refreshed:
                             url = refreshed
                             continue
-                        if not self.settings.bot_token:
+                        if not self.settings.bot_token and not self.settings.webhooks:
                             raise DiscordError(
-                                "The Discord attachment URL expired. "
-                                "Add DISCORD_BOT_TOKEN to refresh it automatically."
+                                "The Discord attachment URL expired and could not "
+                                "be refreshed (no bot token or webhooks configured)."
                             )
                     if response.status_code not in {200, 206}:
                         raise DiscordError(

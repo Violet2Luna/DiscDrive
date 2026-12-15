@@ -87,6 +87,64 @@ def test_upload_browse_preview_and_delete(tmp_path):
         assert client.get(f"/api/files/{node_id}/download").status_code == 404
 
 
+def test_upload_progress_reports_discord_confirmed_bytes(tmp_path):
+    settings = make_settings(tmp_path)
+    app = create_app(settings)
+    with TestClient(app) as client:
+        app.state.discord = FakeDiscord()
+        app.state.storage.discord = app.state.discord
+
+        missing = client.get("/api/uploads/nope/progress")
+        assert missing.status_code == 404
+
+        upload = client.post(
+            "/api/upload",
+            files={"file": ("hello.txt", b"hello world", "text/plain")},
+            data={"upload_id": "up-123"},
+        )
+        assert upload.status_code == 201
+
+        progress = client.get("/api/uploads/up-123/progress")
+        assert progress.status_code == 200
+        body = progress.json()
+        assert body["status"] == "done"
+        assert body["discord_bytes"] == 11
+        assert body["total_bytes"] == 11
+        assert body["percent"] == 100.0
+
+
+def test_uploads_registry_lists_recent_uploads_for_resume(tmp_path):
+    settings = make_settings(tmp_path)
+    app = create_app(settings)
+    with TestClient(app) as client:
+        app.state.discord = FakeDiscord()
+        app.state.storage.discord = app.state.discord
+
+        folder = client.post(
+            "/api/folders", json={"name": "resume", "parent_id": "root"}
+        ).json()["node"]
+        upload = client.post(
+            "/api/upload",
+            files={"file": ("notes.txt", b"hello", "text/plain")},
+            data={"parent_id": folder["id"], "upload_id": "up-abc"},
+        )
+        assert upload.status_code == 201
+
+        data = client.get("/api/uploads").json()
+        entry = next(u for u in data["uploads"] if u["upload_id"] == "up-abc")
+        assert entry["status"] == "done"
+        assert entry["name"] == "notes.txt"
+        assert entry["parent_id"] == folder["id"]
+        assert entry["discord_bytes"] == 5
+        assert entry["percent"] == 100.0
+        assert entry["finished_at"]
+
+        # API responses must never be cached by the browser: a stale listing
+        # is what made a finished upload invisible until a hard refresh.
+        listing = client.get("/api/nodes", params={"parent_id": folder["id"]})
+        assert listing.headers["cache-control"] == "no-store"
+
+
 def test_basic_auth_and_security_headers(tmp_path):
     settings = make_settings(tmp_path, auth="alice:secret")
     app = create_app(settings)

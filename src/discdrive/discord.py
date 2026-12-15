@@ -1,7 +1,9 @@
 """Thin Discord REST client.
 
-Uploads go through webhooks. A bot token is optional and is only used to
-refresh signed attachment URLs and to delete messages when files are removed.
+Uploads go through webhooks (optionally posting under a custom username /
+avatar, falling back to the bot identity). A bot token is optional and is
+used to refresh signed attachment URLs, to delete messages when files are
+removed, and to keep the bot present (online) over the gateway.
 """
 
 from __future__ import annotations
@@ -13,6 +15,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 import httpx
+from websockets.asyncio.client import connect as ws_connect
 
 from discdrive.config import Settings
 from discdrive.errors import DiscordError
@@ -38,8 +41,22 @@ class DiscordClient:
             limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
         )
         self._hook_index = 0
+        self._hook_semaphores: dict[str, asyncio.Semaphore] = {}
+        self._channel_webhooks: dict[str, str] = {}
+        self._identity_lock = asyncio.Lock()
+        self._bot_identity: tuple[str | None, str | None] | None = None
+        self._identity_failed = False
+        self._gateway_task: asyncio.Task[None] | None = None
+        self._gw_seq: int | None = None
+        self._gw_session_id: str | None = None
+        self._gw_resume_url: str | None = None
 
     async def close(self) -> None:
+        task = self._gateway_task
+        if task is not None and not task.done() and task is not asyncio.current_task():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        self._gateway_task = None
         if self._owns_client:
             await self._client.aclose()
 
@@ -109,6 +126,42 @@ class DiscordClient:
             raise DiscordError(f"Discord rate limit persisted: {self._error_message(response)}")
         raise DiscordError("Discord request failed")
 
+    async def _webhook_identity(self) -> tuple[str | None, str | None]:
+        """Username/avatar for webhook posts: explicit env wins, else the bot's."""
+        username = self.settings.webhook_username or None
+        avatar_url = self.settings.webhook_avatar_url or None
+        if (username and avatar_url) or not self.settings.bot_token:
+            return username, avatar_url
+        async with self._identity_lock:
+            if self._bot_identity is not None:
+                bot_user, bot_avatar = self._bot_identity
+                return username or bot_user, avatar_url or bot_avatar
+            if self._identity_failed:
+                return username, avatar_url
+            try:
+                response = await self._request(
+                    "GET",
+                    f"{self.settings.discord_api}/users/@me",
+                    headers=self._bot_headers(),
+                )
+                if response.status_code != 200:
+                    raise DiscordError(self._error_message(response))
+                me = response.json()
+                bot_user = str(me["username"]) if me.get("username") else None
+                bot_avatar = None
+                if me.get("id") and me.get("avatar"):
+                    ext = "gif" if str(me["avatar"]).startswith("a_") else "png"
+                    bot_avatar = (
+                        f"https://cdn.discordapp.com/avatars/"
+                        f"{me['id']}/{me['avatar']}.{ext}?size=256"
+                    )
+                self._bot_identity = (bot_user, bot_avatar)
+            except Exception as exc:  # noqa: BLE001 - fall back to webhook identity
+                logger.warning("Could not fetch bot identity for webhook posts: %s", exc)
+                self._identity_failed = True
+                return username, avatar_url
+            return username or bot_user, avatar_url or bot_avatar
+
     async def upload_chunk(
         self,
         data: bytes,
@@ -116,10 +169,33 @@ class DiscordClient:
         *,
         total_chunks: int,
         index: int,
+        webhook: str | None = None,
     ) -> dict[str, Any]:
-        webhook = self._next_webhook().split("?", 1)[0].rstrip("/")
+        selected = (webhook or self._next_webhook()).split("?", 1)[0].rstrip("/")
+        # One in-flight upload per webhook/channel; different webhooks run in
+        # parallel (the caller keeps enough tasks in flight to use them all).
+        semaphore = self._hook_semaphores.setdefault(selected, asyncio.Semaphore(1))
+        async with semaphore:
+            return await self._upload_chunk_locked(
+                selected, data, filename, total_chunks=total_chunks, index=index
+            )
+
+    async def _upload_chunk_locked(
+        self,
+        webhook: str,
+        data: bytes,
+        filename: str,
+        *,
+        total_chunks: int,
+        index: int,
+    ) -> dict[str, Any]:
         url = f"{webhook}?wait=true"
-        payload = {"attachments": [{"id": 0, "filename": filename}]}
+        payload: dict[str, Any] = {"attachments": [{"id": 0, "filename": filename}]}
+        username, avatar_url = await self._webhook_identity()
+        if username:
+            payload["username"] = username
+        if avatar_url:
+            payload["avatar_url"] = avatar_url
         try:
             response = await self._request(
                 "POST",
@@ -148,6 +224,7 @@ class DiscordClient:
                 "channel_id": str(message["channel_id"]),
                 "attachment_id": str(attachment.get("id") or ""),
                 "url": str(attachment["url"]),
+                "webhook_id": str(message.get("webhook_id") or ""),
             }
         except (ValueError, KeyError, IndexError, TypeError) as exc:
             raise DiscordError("Discord returned an unexpected upload response") from exc
@@ -155,25 +232,9 @@ class DiscordClient:
     def _bot_headers(self) -> dict[str, str]:
         return {"Authorization": f"Bot {self.settings.bot_token}"}
 
-    async def refresh_url(
-        self,
-        channel_id: str,
-        message_id: str,
-        attachment_id: str | None,
-    ) -> str | None:
-        if not self.settings.bot_token:
-            return None
-        url = f"{self.settings.discord_api}/channels/{channel_id}/messages/{message_id}"
-        response = await self._request("GET", url, headers=self._bot_headers())
-        if response.status_code == 404:
-            return None
-        if response.status_code != 200:
-            logger.warning(
-                "Could not refresh attachment URL (HTTP %s)", response.status_code
-            )
-            return None
+    @staticmethod
+    def _attachment_url(message: Any, attachment_id: str | None) -> str | None:
         try:
-            message = response.json()
             attachments = message.get("attachments") or []
             if attachment_id:
                 for attachment in attachments:
@@ -181,9 +242,59 @@ class DiscordClient:
                         return str(attachment["url"])
             if attachments:
                 return str(attachments[0]["url"])
-        except (ValueError, KeyError, TypeError):
-            logger.warning("Discord returned an invalid message while refreshing a URL")
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return None
         return None
+
+    async def _webhook_for_channel(self, channel_id: str) -> str | None:
+        cached = self._channel_webhooks.get(channel_id)
+        if cached:
+            return cached
+        for hook in self.settings.webhooks:
+            base = hook.split("?", 1)[0].rstrip("/")
+            try:
+                response = await self._request("GET", base)
+            except Exception:  # noqa: BLE001 - try the next webhook
+                continue
+            if response.status_code != 200:
+                continue
+            try:
+                owner_channel = str(response.json().get("channel_id") or "")
+            except ValueError:
+                continue
+            if owner_channel:
+                self._channel_webhooks[owner_channel] = base
+            if owner_channel == channel_id:
+                return base
+        return self._channel_webhooks.get(channel_id)
+
+    async def refresh_url(
+        self,
+        channel_id: str,
+        message_id: str,
+        attachment_id: str | None,
+    ) -> str | None:
+        if self.settings.bot_token:
+            url = f"{self.settings.discord_api}/channels/{channel_id}/messages/{message_id}"
+            response = await self._request("GET", url, headers=self._bot_headers())
+            if response.status_code == 200:
+                refreshed = self._attachment_url(response.json(), attachment_id)
+                if refreshed:
+                    return refreshed
+                # Bots can receive webhook messages with the attachments
+                # stripped (no Message Content intent): fall through to the
+                # webhook's own endpoint, which returns them.
+            elif response.status_code != 404:
+                logger.warning(
+                    "Could not refresh attachment URL (HTTP %s)", response.status_code
+                )
+        webhook = await self._webhook_for_channel(channel_id)
+        if not webhook:
+            return None
+        response = await self._request("GET", f"{webhook}/messages/{message_id}")
+        if response.status_code != 200:
+            return None
+        return self._attachment_url(response.json(), attachment_id)
 
     async def delete_message(self, channel_id: str, message_id: str) -> bool:
         if not self.settings.bot_token:
@@ -193,7 +304,14 @@ class DiscordClient:
         if response.status_code in {200, 204}:
             return True
         if response.status_code == 404:
-            return True
+            logger.warning(
+                "Discord message not found (HTTP 404) when deleting %s/%s. "
+                "Check DISCORD_API matches the webhook host (canary vs prod) "
+                "and that the bot is in the server.",
+                channel_id,
+                message_id,
+            )
+            return False
         if response.status_code in {401, 403}:
             logger.warning(
                 "Bot cannot delete messages (HTTP %s). Check Manage Messages permission.",
@@ -202,6 +320,140 @@ class DiscordClient:
             return False
         logger.warning("Could not delete Discord message (HTTP %s)", response.status_code)
         return False
+
+    # -- bot gateway (presence: keep the bot online) -------------------------
+
+    def _identify_payload(self) -> dict[str, Any]:
+        return {
+            "op": 2,
+            "d": {
+                "token": self.settings.bot_token,
+                "intents": 1,  # GUILDS (non-privileged); enough for presence
+                "properties": {
+                    "os": "linux",
+                    "browser": "DiscDrive",
+                    "device": "DiscDrive",
+                },
+                "presence": {
+                    "status": "online",
+                    "since": None,
+                    "activities": [
+                        {
+                            "name": self.settings.bot_presence_text or "DiscDrive",
+                            "type": 3,  # Watching
+                        }
+                    ],
+                    "afk": False,
+                },
+            },
+        }
+
+    def start_bot_gateway(self) -> asyncio.Task[None] | None:
+        """Start (once) the background task that keeps the bot online."""
+        if not self.settings.bot_token or not self.settings.bot_gateway:
+            return None
+        if self._gateway_task is not None and not self._gateway_task.done():
+            return self._gateway_task
+        self._gateway_task = asyncio.create_task(
+            self._gateway_loop(), name="discdrive-bot-gateway"
+        )
+        return self._gateway_task
+
+    async def _gateway_loop(self) -> None:
+        delay = 1.0
+        while True:
+            try:
+                ready = await self._gateway_once()
+                if ready:
+                    delay = 1.0
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - keep retrying, never crash the app
+                logger.warning("Bot gateway disconnected: %s", exc)
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, 60.0)
+
+    async def _gateway_once(self) -> bool:
+        if self._gw_resume_url and self._gw_session_id:
+            url = self._gw_resume_url
+        else:
+            response = await self._client.get(
+                f"{self.settings.discord_api}/gateway/bot",
+                headers=self._bot_headers(),
+                timeout=httpx.Timeout(10.0, connect=5.0),
+            )
+            if response.status_code != 200:
+                raise DiscordError(
+                    f"Could not resolve the Discord gateway: {self._error_message(response)}"
+                )
+            url = str(response.json()["url"])
+        separator = "&" if "?" in url else "?"
+        url = f"{url}{separator}v=10&encoding=json"
+
+        ready = False
+        heartbeat_task: asyncio.Task[None] | None = None
+        async with ws_connect(
+            url, open_timeout=15.0, close_timeout=5.0, ping_interval=None
+        ) as websocket:
+            async def heartbeat(interval: float) -> None:
+                try:
+                    while True:
+                        await asyncio.sleep(interval)
+                        await websocket.send(
+                            json.dumps({"op": 1, "d": self._gw_seq})
+                        )
+                except asyncio.CancelledError:
+                    raise
+                except Exception:  # noqa: BLE001 - main loop will notice the drop
+                    return
+
+            try:
+                while True:
+                    payload = json.loads(await websocket.recv())
+                    op = payload.get("op")
+                    if op == 10:  # Hello
+                        interval = float(payload["d"]["heartbeat_interval"]) / 1000.0
+                        heartbeat_task = asyncio.create_task(heartbeat(interval))
+                        if self._gw_session_id and self._gw_seq is not None:
+                            await websocket.send(
+                                json.dumps(
+                                    {
+                                        "op": 6,
+                                        "d": {
+                                            "token": self.settings.bot_token,
+                                            "session_id": self._gw_session_id,
+                                            "seq": self._gw_seq,
+                                        },
+                                    }
+                                )
+                            )
+                        else:
+                            await websocket.send(json.dumps(self._identify_payload()))
+                    elif op == 0:  # Dispatch
+                        if payload.get("s") is not None:
+                            self._gw_seq = payload["s"]
+                        if payload.get("t") == "READY":
+                            data = payload.get("d") or {}
+                            self._gw_session_id = data.get("session_id")
+                            self._gw_resume_url = data.get("resume_gateway_url")
+                            ready = True
+                            logger.info("Bot gateway connected; bot is online")
+                    elif op == 1:  # Heartbeat request
+                        await websocket.send(json.dumps({"op": 1, "d": self._gw_seq}))
+                    elif op == 7:  # Reconnect requested by Discord
+                        raise ConnectionError("gateway requested a reconnect")
+                    elif op == 9:  # Invalid session
+                        if payload.get("d") is False:
+                            self._gw_session_id = None
+                            self._gw_resume_url = None
+                            self._gw_seq = None
+                        raise ConnectionError("gateway invalidated the session")
+                    # op 11 (heartbeat ACK) and events: nothing to do
+            finally:
+                if heartbeat_task is not None:
+                    heartbeat_task.cancel()
+                    await asyncio.gather(heartbeat_task, return_exceptions=True)
+        return ready
 
     @asynccontextmanager
     async def open_stream(self, url: str, range_header: str | None = None):

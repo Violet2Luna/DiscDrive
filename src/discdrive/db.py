@@ -52,6 +52,19 @@ CREATE TABLE IF NOT EXISTS chunks (
 
 CREATE INDEX IF NOT EXISTS idx_chunks_file
     ON chunks(file_id, idx);
+
+-- Journal of chunks uploaded to Discord for a file that is not yet indexed.
+-- If the process dies mid-upload, the next startup sweeps these messages.
+CREATE TABLE IF NOT EXISTS pending_chunks (
+    upload_id     TEXT NOT NULL,
+    idx           INTEGER NOT NULL,
+    size          INTEGER NOT NULL,
+    message_id    TEXT NOT NULL,
+    channel_id    TEXT NOT NULL,
+    attachment_id TEXT,
+    url           TEXT NOT NULL,
+    PRIMARY KEY (upload_id, idx)
+);
 """
 
 
@@ -391,6 +404,45 @@ class Database:
             await db.execute("DELETE FROM nodes WHERE id = ?", (root_id,))
             await db.commit()
             return nodes, chunks
+
+    # -- pending uploads (orphan journal) -----------------------------------
+
+    async def add_pending_chunk(self, upload_id: str, chunk: dict[str, Any]) -> None:
+        async with self.connect() as db:
+            await db.execute(
+                """
+                INSERT OR REPLACE INTO pending_chunks
+                    (upload_id, idx, size, message_id, channel_id, attachment_id, url)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    upload_id,
+                    int(chunk["idx"]),
+                    int(chunk["size"]),
+                    str(chunk["message_id"]),
+                    str(chunk["channel_id"]),
+                    chunk.get("attachment_id"),
+                    str(chunk["url"]),
+                ),
+            )
+            await db.commit()
+
+    async def pending_chunks(self) -> list[dict[str, Any]]:
+        async with self.connect() as db:
+            cursor = await db.execute(
+                "SELECT * FROM pending_chunks ORDER BY upload_id, idx"
+            )
+            return [dict(row) for row in await cursor.fetchall()]
+
+    async def delete_pending_chunks(self, upload_id: str | None = None) -> None:
+        async with self.connect() as db:
+            if upload_id is None:
+                await db.execute("DELETE FROM pending_chunks")
+            else:
+                await db.execute(
+                    "DELETE FROM pending_chunks WHERE upload_id = ?", (upload_id,)
+                )
+            await db.commit()
 
     async def update_chunk_url(self, chunk_id: int, url: str) -> None:
         async with self.connect() as db:

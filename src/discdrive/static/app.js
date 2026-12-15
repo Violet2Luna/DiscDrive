@@ -260,7 +260,10 @@ async function readError(response) {
 
 async function api(path, options = {}) {
   const headers = Object.assign({ Accept: "application/json" }, options.headers || {});
-  const response = await fetch(path, Object.assign({}, options, { headers }));
+  const response = await fetch(
+    path,
+    Object.assign({ cache: "no-store" }, options, { headers }),
+  );
   if (!response.ok) {
     throw new Error(await readError(response));
   }
@@ -723,10 +726,27 @@ function scheduleUploadsRender() {
 function uploadStatusText(entry) {
   if (entry.status === "queued") return "Queued";
   if (entry.status === "uploading") {
-    const percent = entry.size
-      ? Math.min(100, Math.round((entry.loaded / entry.size) * 100))
-      : 0;
-    return `${percent}%`;
+    // Phase 1: the browser is still sending the file to the server.
+    if (!entry.sentToServer) {
+      const percent = entry.size
+        ? Math.min(100, Math.round((entry.loaded / entry.size) * 100))
+        : 0;
+      return `Sending to server ${percent}%`;
+    }
+    // Phase 2: the server is pushing chunks to Discord (bytes it confirmed).
+    if (entry.serverPercent != null) {
+      const bytes =
+        entry.serverBytes != null && entry.size
+          ? ` (${formatBytes(entry.serverBytes)} / ${formatBytes(entry.size)})`
+          : "";
+      const chunks =
+        entry.serverChunksTotal > 0
+          ? ` · chunk ${entry.serverChunksDone}/${entry.serverChunksTotal}`
+          : "";
+      const hint = entry.external ? " · continues in background" : "";
+      return `${entry.serverPercent}% on Discord${bytes}${chunks}${hint}`;
+    }
+    return "Waiting for Discord…";
   }
   if (entry.status === "done") return "Done";
   if (entry.status === "skipped") return "Skipped";
@@ -759,12 +779,18 @@ function renderUploads() {
 
     const progress = document.createElement("progress");
     progress.max = 100;
-    progress.value =
-      entry.status === "done"
-        ? 100
-        : entry.size
-          ? Math.min(100, Math.round((entry.loaded / entry.size) * 100))
-          : 0;
+    if (entry.status === "done") {
+      progress.value = 100;
+    } else if (entry.status === "uploading" && !entry.sentToServer) {
+      // Indeterminate while the browser is still sending the file.
+      progress.removeAttribute("value");
+    } else if (entry.serverPercent != null) {
+      progress.value = Math.min(100, entry.serverPercent);
+    } else if (entry.status === "uploading") {
+      progress.removeAttribute("value");
+    } else {
+      progress.value = 0;
+    }
     item.appendChild(progress);
     dom.uploadList.appendChild(item);
   }
@@ -822,13 +848,156 @@ function pumpUploads() {
   }
 }
 
+/* Server-side uploads keep running after the tab is closed or reloaded.
+   Polling the server registry lets a reloaded page pick the bars back up
+   and refresh the folder listing once Discord finishes. */
+
+let uploadsPoll = null;
+
+function ensureUploadsPolling() {
+  if (uploadsPoll !== null) return;
+  uploadsPoll = window.setInterval(pollUploads, 700);
+}
+
+function stopUploadsPolling() {
+  if (uploadsPoll === null) return;
+  window.clearInterval(uploadsPoll);
+  uploadsPoll = null;
+}
+
+function applyServerProgress(entry, info) {
+  entry.serverPercent = info.percent;
+  entry.serverBytes = info.discord_bytes;
+  entry.serverChunksDone = info.chunks_done || 0;
+  entry.serverChunksTotal = info.chunks_total || 0;
+  if (info.total_bytes) entry.size = info.total_bytes;
+}
+
+async function pollUploads() {
+  let data;
+  try {
+    data = await api("/api/uploads");
+  } catch (error) {
+    return;
+  }
+  const server = new Map(
+    (data.uploads || []).map((info) => [info.upload_id, info]),
+  );
+  let refresh = false;
+
+  for (const entry of Array.from(state.uploads.values())) {
+    if (entry.external) {
+      const info = server.get(entry.uploadId);
+      if (!info) {
+        // The server finished long ago (registry pruned) or never saw it.
+        entry.missingPolls = (entry.missingPolls || 0) + 1;
+        if (entry.missingPolls >= 3) state.uploads.delete(entry.id);
+        continue;
+      }
+      applyServerProgress(entry, info);
+      if (info.status !== "uploading") {
+        state.uploads.delete(entry.id);
+        refresh = true;
+        if (info.status === "done") {
+          showSnackbar(`“${entry.name}” finished uploading.`);
+        } else {
+          showSnackbar(`Upload failed: ${entry.name}`, {
+            action: "Details",
+            onAction: () =>
+              showSnackbar(info.error || "Upload failed", { duration: 8000 }),
+          });
+        }
+      }
+      continue;
+    }
+    const info = server.get(entry.uploadId);
+    if (info) applyServerProgress(entry, info);
+  }
+
+  scheduleUploadsRender();
+  if (refresh) {
+    scheduleRefresh();
+    loadStats();
+  }
+  const stillUploading = Array.from(state.uploads.values()).some(
+    (entry) => entry.status === "uploading" || entry.status === "queued",
+  );
+  if (!stillUploading) stopUploadsPolling();
+}
+
+async function resumeServerUploads() {
+  let data;
+  try {
+    data = await api("/api/uploads");
+  } catch (error) {
+    return;
+  }
+  const active = (data.uploads || []).filter(
+    (info) => info.status === "uploading",
+  );
+  // If something finished moments ago (while this page was still loading),
+  // refresh the listing once so the new file shows up immediately.
+  const finishedRecently = (data.uploads || []).some((info) => {
+    if (info.status === "uploading" || !info.finished_at) return false;
+    const when = Date.parse(info.finished_at);
+    return Number.isFinite(when) && Date.now() - when < 30000;
+  });
+  if (finishedRecently) {
+    scheduleRefresh();
+    loadStats();
+  }
+  if (active.length === 0) return;
+
+  dom.uploadPanel.classList.remove("hidden");
+  dom.uploadPanel.classList.remove("collapsed");
+  dom.uploadToggle.querySelector("i").textContent = "expand_more";
+
+  for (const info of active) {
+    const id = `s${info.upload_id}`;
+    if (state.uploads.has(id)) continue;
+    const entry = {
+      id,
+      uploadId: info.upload_id,
+      file: null,
+      name: info.name || "Upload",
+      size: info.total_bytes || 0,
+      loaded: 0,
+      status: "uploading",
+      error: "",
+      overwrite: false,
+      parentId: info.parent_id || state.folderId,
+      xhr: null,
+      finished: true,
+      sentToServer: true,
+      external: true,
+    };
+    applyServerProgress(entry, info);
+    state.uploads.set(id, entry);
+  }
+  scheduleUploadsRender();
+  ensureUploadsPolling();
+}
+
 function startUpload(entry) {
   entry.status = "uploading";
   entry.loaded = 0;
   entry.error = "";
   entry.finished = false;
+  entry.sentToServer = false;
+  entry.external = false;
+  entry.serverPercent = null;
+  entry.serverBytes = null;
+  entry.serverChunksDone = 0;
+  entry.serverChunksTotal = 0;
+  if (!entry.uploadId) {
+    entry.uploadId =
+      window.crypto && crypto.randomUUID
+        ? crypto.randomUUID()
+        : `up-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  }
   state.activeUploads += 1;
   scheduleUploadsRender();
+  ensureUploadsPolling();
 
   const xhr = new XMLHttpRequest();
   entry.xhr = xhr;
@@ -841,6 +1010,13 @@ function startUpload(entry) {
     scheduleUploadsRender();
   });
 
+  // Fired once the whole body reached the server: from here on the upload
+  // survives closing the tab, so the beforeunload warning goes away.
+  xhr.upload.addEventListener("load", () => {
+    entry.sentToServer = true;
+    scheduleUploadsRender();
+  });
+
   function finish() {
     if (entry.finished) return;
     entry.finished = true;
@@ -850,6 +1026,7 @@ function startUpload(entry) {
 
   xhr.addEventListener("load", () => {
     finish();
+    entry.sentToServer = true;
     if (xhr.status >= 200 && xhr.status < 300) {
       entry.status = "done";
       entry.loaded = entry.size;
@@ -911,6 +1088,7 @@ function startUpload(entry) {
   const form = new FormData();
   form.append("parent_id", entry.parentId);
   form.append("overwrite", entry.overwrite ? "true" : "false");
+  form.append("upload_id", entry.uploadId);
   form.append("file", entry.file, entry.name);
   xhr.send(form);
 }
@@ -945,6 +1123,8 @@ function enqueueFiles(fileList) {
       parentId: state.folderId,
       xhr: null,
       finished: false,
+      sentToServer: false,
+      external: false,
     });
   }
   scheduleUploadsRender();
@@ -1769,7 +1949,15 @@ dom.uploadToggle.addEventListener("click", () => {
 dom.uploadClear.addEventListener("click", clearFinishedUploads);
 
 window.addEventListener("beforeunload", (event) => {
-  if (state.activeUploads === 0) return;
+  // Only warn while a file has not reached the server yet. Once it has been
+  // sent, the server keeps uploading to Discord in the background and the
+  // page can be closed safely (the next visit resumes the progress bar).
+  const unsent = Array.from(state.uploads.values()).some(
+    (entry) =>
+      entry.status === "queued" ||
+      (entry.status === "uploading" && !entry.sentToServer),
+  );
+  if (!unsent) return;
   event.preventDefault();
   event.returnValue = "";
 });
@@ -1937,6 +2125,7 @@ async function start() {
   }
   loadStats();
   await route();
+  await resumeServerUploads();
 }
 
 start();

@@ -170,6 +170,64 @@ async def test_archive_renames_duplicate_top_level_items(storage, tmp_path):
         assert archive.read("same (2).txt") == b"two"
 
 
+async def test_upload_parallel_across_all_webhooks(tmp_path):
+    hooks = tuple(f"https://discord.test/api/webhooks/{i}/token" for i in range(1, 6))
+    service, discord = build_service(
+        tmp_path, webhooks=hooks, upload_concurrency=1, chunk_mb=1
+    )
+    await service.init()
+    discord.delay = 0.05
+
+    data = b"x" * (5 * 1024 * 1024)
+    await upload_bytes(service, "root", "big.bin", data)
+
+    # Effective concurrency is raised to one per webhook: all 5 channels work
+    # at the same time even though upload_concurrency=1 was configured.
+    assert discord.max_active == 5
+    assert set(discord.webhooks_used) == set(hooks)
+    assert await service.db.pending_chunks() == []
+
+
+async def test_failed_upload_deletes_chunks_and_clears_journal(tmp_path):
+    service, discord = build_service(tmp_path, chunk_mb=1, upload_concurrency=2)
+    await service.init()
+    discord.fail_from_index = 3
+
+    data = b"x" * (4 * 1024 * 1024)
+    with pytest.raises(RuntimeError):
+        await upload_bytes(service, "root", "big.bin", data)
+
+    # The 3 chunks that reached Discord were deleted again, no journal rows
+    # remain, and no file was indexed.
+    assert discord.uploads == 3
+    assert len(discord.deleted) == 3
+    assert await service.db.pending_chunks() == []
+    listing = await service.list_children("root")
+    assert listing["items"] == []
+
+
+async def test_startup_sweep_deletes_journaled_orphans(tmp_path):
+    service, discord = build_service(tmp_path)
+    await service.init()
+    await service.db.add_pending_chunk(
+        "dead-upload",
+        {
+            "idx": 0,
+            "size": 3,
+            "message_id": "m-orphan",
+            "channel_id": "channel-1",
+            "attachment_id": "a1",
+            "url": "https://cdn.test/orphan",
+        },
+    )
+
+    restarted, discord2 = build_service(tmp_path)
+    await restarted.init()
+
+    assert ("channel-1", "m-orphan") in discord2.deleted
+    assert await restarted.db.pending_chunks() == []
+
+
 async def test_resolution_helpers(storage):
     service, _discord = storage
     root = await service.resolve_folder([], create=True)

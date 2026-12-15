@@ -17,7 +17,7 @@ from discdrive.storage import StorageService
 def make_settings(tmp_path: Path, **overrides: Any) -> Settings:
     settings = Settings(
         host="127.0.0.1",
-        port=9393,
+        port=3000,
         log_level="warning",
         data_dir=tmp_path / "data",
         db_path=tmp_path / "data" / "discdrive.db",
@@ -32,6 +32,7 @@ def make_settings(tmp_path: Path, **overrides: Any) -> Settings:
         archive_max_mb=64,
         discord_api="https://discord.test/api/v10",
         delete_orphans=True,
+        bot_gateway=False,
     )
     if overrides:
         settings = replace(settings, **overrides)
@@ -58,6 +59,11 @@ class FakeDiscord:
         self.deleted: list[tuple[str, str]] = []
         self.uploads = 0
         self.fail_uploads = False
+        self.fail_from_index: int | None = None
+        self.delay = 0.0
+        self.active = 0
+        self.max_active = 0
+        self.webhooks_used: list[str] = []
         self._counter = 0
 
     async def close(self) -> None:
@@ -70,23 +76,40 @@ class FakeDiscord:
         *,
         total_chunks: int,
         index: int,
+        webhook: str | None = None,
     ) -> dict[str, Any]:
-        if self.fail_uploads:
+        if self.fail_uploads or (
+            self.fail_from_index is not None and index >= self.fail_from_index
+        ):
             raise RuntimeError("simulated Discord failure")
-        self._counter += 1
-        message_id = f"m{self._counter}"
-        url = f"https://cdn.test/{message_id}/{filename}"
-        self.blobs[url] = data
-        self.by_message[message_id] = url
-        self.uploads += 1
-        return {
-            "idx": index,
-            "size": len(data),
-            "message_id": message_id,
-            "channel_id": "channel-1",
-            "attachment_id": f"a{self._counter}",
-            "url": url,
-        }
+        self.active += 1
+        self.max_active = max(self.max_active, self.active)
+        try:
+            if self.delay:
+                import asyncio
+
+                await asyncio.sleep(self.delay)
+            self._counter += 1
+            message_id = f"m{self._counter}"
+            url = f"https://cdn.test/{message_id}/{filename}"
+            self.blobs[url] = data
+            self.by_message[message_id] = url
+            self.uploads += 1
+            if webhook:
+                self.webhooks_used.append(webhook)
+            channel_id = "channel-1"
+            if webhook and "/webhooks/" in webhook:
+                channel_id = f"channel-{webhook.split('/webhooks/')[1].split('/')[0]}"
+            return {
+                "idx": index,
+                "size": len(data),
+                "message_id": message_id,
+                "channel_id": channel_id,
+                "attachment_id": f"a{self._counter}",
+                "url": url,
+            }
+        finally:
+            self.active -= 1
 
     @asynccontextmanager
     async def open_stream(self, url: str, range_header: str | None = None):

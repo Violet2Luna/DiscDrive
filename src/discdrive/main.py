@@ -66,6 +66,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "No Discord webhooks configured. Set DISCORD_WEBHOOKS in .env "
                 "and restart the server."
             )
+        try:
+            discord.start_bot_gateway()
+        except Exception as exc:  # noqa: BLE001 - presence must not block startup
+            logger.warning("Could not start the bot gateway: %s", exc)
         yield
         await discord.close()
 

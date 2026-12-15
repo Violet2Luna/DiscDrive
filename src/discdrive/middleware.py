@@ -102,6 +102,10 @@ class SecurityHeadersMiddleware:
                     ):
                         value = DOCS_CSP
                     headers[key] = value
+                # API data changes constantly (uploads, folders); never let a
+                # browser serve a stale listing after an upload completes.
+                if scope["path"].startswith("/api/") and "Cache-Control" not in headers:
+                    headers["Cache-Control"] = "no-store"
             await send(message)
 
         await self.app(scope, receive, send_with_headers)

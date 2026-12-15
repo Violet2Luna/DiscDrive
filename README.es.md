@@ -6,7 +6,7 @@ diseño Material similar a Google Drive, o sincroniza carpetas con la línea de
 comandos `ddrive`. Los metadatos viven en SQLite; los bytes viven en canales de
 Discord como adjuntos divididos en fragmentos (chunks).
 
-[English](README.md) · [Documentación de la API](http://localhost:9393/api/docs)
+[English](README.md) · [Documentación de la API](http://localhost:3000/api/docs)
 
 ## Qué hace
 
@@ -27,7 +27,10 @@ de trabajadores, sin ORM y sin paso de compilación del frontend.
 
 1. La interfaz (o la CLI) envía un archivo al servidor FastAPI.
 2. El servidor lo divide en fragmentos (20 MB por defecto) y sube cada fragmento
-   mediante uno de tus webhooks de Discord.
+   mediante uno de tus webhooks de Discord. El envío navegador→servidor y la
+   subida servidor→Discord son fases distintas: una vez que el archivo llega al
+   servidor, cerrar o recargar la pestaña no la detiene. La barra de progreso
+   muestra los bytes confirmados por Discord y, al recargar, se retoma.
 3. SQLite guarda el árbol virtual y una fila por fragmento con su canal, mensaje
    y URL del adjunto.
 4. Las descargas se transmiten fragmento a fragmento desde la CDN de Discord. Los
@@ -81,13 +84,13 @@ uv sync
 uv run python -m discdrive
 ```
 
-Abre <http://localhost:9393>. La documentación de la API está en
-<http://localhost:9393/api/docs>.
+Abre <http://localhost:3000>. La documentación de la API está en
+<http://localhost:3000/api/docs>.
 
 Para desarrollo con recarga automática:
 
 ```bash
-uv run uvicorn app:app --reload --port 9393
+uv run uvicorn app:app --reload --port 3000
 ```
 
 Comprobaciones:
@@ -105,13 +108,17 @@ Todo se configura con variables de entorno, también desde `.env`.
 | --- | --- | --- |
 | `DISCORD_WEBHOOKS` | vacío | **Obligatorio.** URLs de webhook separadas por comas. |
 | `DISCORD_BOT_TOKEN` | vacío | Token de bot opcional para renovar URLs y borrar mensajes. |
+| `DISCORD_WEBHOOK_USERNAME` | vacío | Nombre para las publicaciones por webhook (vacío: el del bot). |
+| `DISCORD_WEBHOOK_AVATAR_URL` | vacío | Avatar (URL) para los webhooks (vacío: el del bot). |
+| `DISCORD_BOT_GATEWAY` | `true` | Mantener al bot online con una conexión de gateway. |
+| `DISCORD_BOT_PRESENCE` | vacío | Texto de actividad «Watching …» del bot (vacío: DiscDrive). |
 | `HOST` | `0.0.0.0` | Dirección de escucha de `python -m discdrive` y `app.py`. |
-| `PORT` | `9393` | Puerto HTTP. |
+| `PORT` | `3000` | Puerto HTTP. |
 | `LOG_LEVEL` | `info` | `critical`, `error`, `warning`, `info`, `debug` o `trace`. |
 | `DATA_DIR` | `./var` | Base de datos SQLite y directorio temporal de archivos ZIP. |
 | `AUTH` | vacío | Autenticación HTTP Basic opcional con formato `usuario:contraseña`. |
 | `DISCORD_CHUNK_MB` | `20` | Tamaño de fragmento en MB (1–24). El límite de webhook de Discord es 25 MB. |
-| `DISCORD_UPLOAD_CONCURRENCY` | `3` | Fragmentos de un mismo archivo subidos a la vez (1–16). |
+| `DISCORD_UPLOAD_CONCURRENCY` | `3` | Fragmentos subidos a la vez (1–16); el valor efectivo es al menos el número de webhooks, para usar todos los canales en paralelo. |
 | `DISCORD_TIMEOUT` | `120` | Tiempo máximo de una petición a Discord, en segundos. |
 | `QUOTA_GB` | `0` | Cuota blanda en GB; `0` significa sin límite. |
 | `MAX_UPLOAD_MB` | `0` | Límite por archivo en MB; `0` significa sin límite. |
@@ -174,7 +181,7 @@ cp .env.example .env
 docker compose up --build
 ```
 
-Abre <http://localhost:9393>. La base de datos y los archivos temporales viven
+Abre <http://localhost:3000>. La base de datos y los archivos temporales viven
 en el volumen `discdrive-data`, montado en `/data`. Define `DISCDRIVE_PORT` para
 cambiar el puerto publicado en el host.
 
@@ -182,7 +189,7 @@ Sin Compose:
 
 ```bash
 docker build -t discdrive .
-docker run --rm -p 9393:9393 --env-file .env -v discdrive-data:/data discdrive
+docker run --rm -p 3000:3000 --env-file .env -v discdrive-data:/data discdrive
 ```
 
 ## systemd

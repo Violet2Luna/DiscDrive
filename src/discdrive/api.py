@@ -13,7 +13,7 @@ from starlette.background import BackgroundTask
 
 from discdrive.config import VERSION, Settings
 from discdrive.db import ROOT_ID
-from discdrive.errors import BadRequest
+from discdrive.errors import BadRequest, NotFound
 from discdrive.storage import StorageService
 
 logger = logging.getLogger("discdrive.api")
@@ -103,10 +103,31 @@ async def delete_node(
     return await storage.delete(node_id)
 
 
+@router.get("/uploads", summary="Tracked uploads (to resume after a reload)")
+async def list_uploads(
+    storage: StorageService = Depends(get_storage),
+) -> dict[str, object]:
+    return {"uploads": storage.list_uploads()}
+
+
+@router.get("/uploads/{upload_id}/progress", summary="Server-side upload progress")
+async def upload_progress(
+    upload_id: str,
+    storage: StorageService = Depends(get_storage),
+) -> dict[str, object]:
+    """Progress measured by bytes Discord has confirmed, not by the
+    browser-to-server transfer (which finishes long before Discord does)."""
+    progress = storage.get_upload_progress(upload_id)
+    if progress is None:
+        raise NotFound("Upload not found (it may not have reached the server yet)")
+    return progress
+
+
 @router.post("/upload", status_code=201, summary="Upload one file")
 async def upload(
     parent_id: str = Form(ROOT_ID),
     overwrite: bool = Form(False),
+    upload_id: str = Form(""),
     file: UploadFile = File(...),
     storage: StorageService = Depends(get_storage),
 ) -> dict[str, object]:
@@ -114,6 +135,15 @@ async def upload(
         raise BadRequest("No Discord webhooks are configured. Edit .env and restart.")
     if not file.filename:
         raise BadRequest("The uploaded file has no name")
+
+    track_id = upload_id or None
+    if track_id:
+        storage.begin_upload_progress(
+            track_id,
+            file.size,
+            name=file.filename or "",
+            parent_id=parent_id,
+        )
 
     async def read_chunks() -> AsyncIterator[bytes]:
         while True:
@@ -129,9 +159,16 @@ async def upload(
             file.size,
             read_chunks(),
             overwrite=overwrite,
+            upload_id=track_id,
         )
+    except Exception as exc:
+        if track_id:
+            storage.finish_upload_progress(track_id, "error", str(getattr(exc, "message", exc)))
+        raise
     finally:
         await file.close()
+    if track_id:
+        storage.finish_upload_progress(track_id, "done")
     logger.info("Uploaded %r (%s bytes)", node["name"], node["size"])
     return {"node": node}
 
