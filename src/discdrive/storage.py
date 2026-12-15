@@ -473,8 +473,8 @@ class StorageService:
             if first_error is not None:
                 raise first_error
 
-        # At least one upload in flight per webhook, so every channel works
-        # in parallel (capped by Settings.effective_upload_concurrency).
+        # Total chunks in flight, sized as webhooks x chunks-per-webhook so
+        # every webhook slot is filled (each in-flight chunk holds chunk_bytes).
         concurrency = self.settings.effective_upload_concurrency
 
         async def send(part: bytes) -> None:

@@ -115,8 +115,9 @@ All settings are environment variables and can also be placed in `.env`.
 | `LOG_LEVEL` | `info` | `critical`, `error`, `warning`, `info`, `debug` or `trace`. |
 | `DATA_DIR` | `./var` | SQLite database and temporary archive directory. |
 | `AUTH` | empty | Optional HTTP Basic auth as `user:password`. |
-| `DISCORD_CHUNK_MB` | `20` | Chunk size in MB (1–24). Discord's webhook limit is 25 MB. |
-| `DISCORD_UPLOAD_CONCURRENCY` | `3` | Chunks uploaded at the same time (1–16); the effective value is at least the number of webhooks, so all channels upload in parallel. |
+| `DISCORD_CHUNK_MB` | `20` | Chunk size in MB (1–24). `20` is the safe default; larger values only work where the server allows a bigger upload. |
+| `DISCORD_UPLOADS_PER_WEBHOOK` | `2` | Chunks uploaded at the same time to each webhook (1–4). `2` measured 40–60% faster than `1`; higher values add RAM and rate-limit risk. |
+| `DISCORD_UPLOAD_CONCURRENCY` | `0` | Total chunks in flight across all webhooks; `0` means automatic (webhooks × `DISCORD_UPLOADS_PER_WEBHOOK`). Each in-flight chunk uses about `DISCORD_CHUNK_MB` of RAM. |
 | `DISCORD_TIMEOUT` | `120` | Discord HTTP timeout in seconds. |
 | `QUOTA_GB` | `0` | Soft quota in GB; `0` means unlimited. |
 | `MAX_UPLOAD_MB` | `0` | Per-file limit in MB; `0` means unlimited. |

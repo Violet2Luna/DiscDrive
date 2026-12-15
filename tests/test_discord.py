@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+
 import httpx
 import pytest
 import respx
@@ -187,4 +189,43 @@ async def test_upload_chunk_without_webhooks_fails(tmp_path):
         with pytest.raises(DiscordError):
             await client.upload_chunk(b"x", "x.bin", total_chunks=1, index=0)
     finally:
+        await client.close()
+
+
+async def test_upload_chunk_keeps_two_in_flight_per_webhook(tmp_path):
+    settings = make_settings(tmp_path, uploads_per_webhook=2)
+    client = DiscordClient(settings)
+    release = asyncio.Event()
+    ready = asyncio.Event()
+    active = 0
+    peak = 0
+
+    async def fake(webhook, data, filename, *, total_chunks, index):
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        if active == 2:
+            ready.set()
+        try:
+            await release.wait()
+        finally:
+            active -= 1
+        return {"idx": index, "size": len(data)}
+
+    client._upload_chunk_locked = fake  # type: ignore[method-assign]
+    hook = "https://discord.test/api/webhooks/1/token"
+    tasks = [
+        asyncio.create_task(
+            client.upload_chunk(b"x", f"x{i}", total_chunks=3, index=i, webhook=hook)
+        )
+        for i in range(3)
+    ]
+    try:
+        await asyncio.wait_for(ready.wait(), timeout=1)
+        # The third chunk waits for a slot instead of opening a third request.
+        assert peak == 2
+        assert active == 2
+    finally:
+        release.set()
+        await asyncio.gather(*tasks)
         await client.close()

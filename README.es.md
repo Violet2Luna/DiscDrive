@@ -117,8 +117,9 @@ Todo se configura con variables de entorno, también desde `.env`.
 | `LOG_LEVEL` | `info` | `critical`, `error`, `warning`, `info`, `debug` o `trace`. |
 | `DATA_DIR` | `./var` | Base de datos SQLite y directorio temporal de archivos ZIP. |
 | `AUTH` | vacío | Autenticación HTTP Basic opcional con formato `usuario:contraseña`. |
-| `DISCORD_CHUNK_MB` | `20` | Tamaño de fragmento en MB (1–24). El límite de webhook de Discord es 25 MB. |
-| `DISCORD_UPLOAD_CONCURRENCY` | `3` | Fragmentos subidos a la vez (1–16); el valor efectivo es al menos el número de webhooks, para usar todos los canales en paralelo. |
+| `DISCORD_CHUNK_MB` | `20` | Tamaño de fragmento en MB (1–24). `20` es el valor seguro; valores mayores solo funcionan si el servidor permite subidas más grandes. |
+| `DISCORD_UPLOADS_PER_WEBHOOK` | `2` | Fragmentos subidos a la vez por webhook (1–4). `2` midió entre 40 y 60 % más rápido que `1`; más valores añaden RAM y riesgo de 429. |
+| `DISCORD_UPLOAD_CONCURRENCY` | `0` | Total de fragmentos en vuelo entre todos los webhooks; `0` significa automático (webhooks × `DISCORD_UPLOADS_PER_WEBHOOK`). Cada fragmento en vuelo usa aproximadamente `DISCORD_CHUNK_MB` de RAM. |
 | `DISCORD_TIMEOUT` | `120` | Tiempo máximo de una petición a Discord, en segundos. |
 | `QUOTA_GB` | `0` | Cuota blanda en GB; `0` significa sin límite. |
 | `MAX_UPLOAD_MB` | `0` | Límite por archivo en MB; `0` significa sin límite. |

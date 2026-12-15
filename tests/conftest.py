@@ -25,6 +25,7 @@ def make_settings(tmp_path: Path, **overrides: Any) -> Settings:
         bot_token="bot-token",
         chunk_mb=1,
         upload_concurrency=2,
+        uploads_per_webhook=2,
         discord_timeout=30.0,
         auth="",
         quota_gb=0.0,
@@ -63,6 +64,8 @@ class FakeDiscord:
         self.delay = 0.0
         self.active = 0
         self.max_active = 0
+        self.active_by_hook: dict[str, int] = {}
+        self.max_by_hook: dict[str, int] = {}
         self.webhooks_used: list[str] = []
         self._counter = 0
 
@@ -84,6 +87,11 @@ class FakeDiscord:
             raise RuntimeError("simulated Discord failure")
         self.active += 1
         self.max_active = max(self.max_active, self.active)
+        hook_key = webhook or ""
+        self.active_by_hook[hook_key] = self.active_by_hook.get(hook_key, 0) + 1
+        self.max_by_hook[hook_key] = max(
+            self.max_by_hook.get(hook_key, 0), self.active_by_hook[hook_key]
+        )
         try:
             if self.delay:
                 import asyncio
@@ -110,6 +118,7 @@ class FakeDiscord:
             }
         finally:
             self.active -= 1
+            self.active_by_hook[hook_key] -= 1
 
     @asynccontextmanager
     async def open_stream(self, url: str, range_header: str | None = None):

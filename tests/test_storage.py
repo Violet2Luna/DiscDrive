@@ -170,21 +170,47 @@ async def test_archive_renames_duplicate_top_level_items(storage, tmp_path):
         assert archive.read("same (2).txt") == b"two"
 
 
-async def test_upload_parallel_across_all_webhooks(tmp_path):
+async def test_upload_pipelines_two_chunks_per_webhook(tmp_path):
     hooks = tuple(f"https://discord.test/api/webhooks/{i}/token" for i in range(1, 6))
     service, discord = build_service(
-        tmp_path, webhooks=hooks, upload_concurrency=1, chunk_mb=1
+        tmp_path,
+        webhooks=hooks,
+        upload_concurrency=0,
+        uploads_per_webhook=2,
+        chunk_mb=1,
     )
     await service.init()
     discord.delay = 0.05
 
-    data = b"x" * (5 * 1024 * 1024)
+    data = b"x" * (10 * 1024 * 1024)
     await upload_bytes(service, "root", "big.bin", data)
 
-    # Effective concurrency is raised to one per webhook: all 5 channels work
-    # at the same time even though upload_concurrency=1 was configured.
-    assert discord.max_active == 5
+    # Two chunks per webhook stay in flight: all 5 channels work in parallel
+    # and none of them waits for the previous chunk to finish before starting
+    # the next one.
+    assert discord.max_active == 10
     assert set(discord.webhooks_used) == set(hooks)
+    assert set(discord.max_by_hook.values()) == {2}
+    assert await service.db.pending_chunks() == []
+
+
+async def test_upload_concurrency_caps_chunks_in_flight(tmp_path):
+    hooks = tuple(f"https://discord.test/api/webhooks/{i}/token" for i in range(1, 6))
+    service, discord = build_service(
+        tmp_path,
+        webhooks=hooks,
+        upload_concurrency=3,
+        uploads_per_webhook=2,
+        chunk_mb=1,
+    )
+    await service.init()
+    discord.delay = 0.05
+
+    data = b"x" * (12 * 1024 * 1024)
+    await upload_bytes(service, "root", "big.bin", data)
+
+    # The explicit global cap wins over webhooks x uploads_per_webhook.
+    assert discord.max_active == 3
     assert await service.db.pending_chunks() == []
 
 

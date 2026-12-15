@@ -38,7 +38,7 @@ class DiscordClient:
             timeout=timeout,
             follow_redirects=True,
             headers={"User-Agent": USER_AGENT},
-            limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
+            limits=httpx.Limits(max_connections=32, max_keepalive_connections=16),
         )
         self._hook_index = 0
         self._hook_semaphores: dict[str, asyncio.Semaphore] = {}
@@ -172,9 +172,12 @@ class DiscordClient:
         webhook: str | None = None,
     ) -> dict[str, Any]:
         selected = (webhook or self._next_webhook()).split("?", 1)[0].rstrip("/")
-        # One in-flight upload per webhook/channel; different webhooks run in
-        # parallel (the caller keeps enough tasks in flight to use them all).
-        semaphore = self._hook_semaphores.setdefault(selected, asyncio.Semaphore(1))
+        # A webhook keeps N chunks in flight (default 2), so the next chunk is
+        # already transferring while Discord answers the previous one. The
+        # caller keeps webhooks x N tasks alive to fill every slot.
+        semaphore = self._hook_semaphores.setdefault(
+            selected, asyncio.Semaphore(self.settings.uploads_per_webhook)
+        )
         async with semaphore:
             return await self._upload_chunk_locked(
                 selected, data, filename, total_chunks=total_chunks, index=index

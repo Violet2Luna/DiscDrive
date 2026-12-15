@@ -66,6 +66,7 @@ class Settings:
     bot_token: str
     chunk_mb: int
     upload_concurrency: int
+    uploads_per_webhook: int
     discord_timeout: float
     auth: str
     quota_gb: float
@@ -100,10 +101,18 @@ class Settings:
 
     @property
     def effective_upload_concurrency(self) -> int:
-        """Parallel uploads: never fewer than one per webhook (capped at 16)."""
+        """Total chunks kept in flight across every webhook.
+
+        ``DISCORD_UPLOAD_CONCURRENCY=0`` follows the per-webhook setting
+        (webhooks x uploads_per_webhook). A positive value is a hard cap, so
+        the RAM used by in-flight chunks stays bounded.
+        """
         if not self.webhooks:
-            return self.upload_concurrency
-        return min(16, max(self.upload_concurrency, len(self.webhooks)))
+            return max(1, self.upload_concurrency)
+        slots = len(self.webhooks) * self.uploads_per_webhook
+        if self.upload_concurrency:
+            slots = min(slots, self.upload_concurrency)
+        return max(1, min(slots, 64))
 
     @property
     def configured(self) -> bool:
@@ -137,6 +146,7 @@ class Settings:
             "chunk_mb": self.chunk_mb,
             "chunk_bytes": self.chunk_bytes,
             "upload_concurrency": self.upload_concurrency,
+            "uploads_per_webhook": self.uploads_per_webhook,
             "effective_upload_concurrency": self.effective_upload_concurrency,
             "quota_bytes": self.quota_bytes,
             "max_upload_bytes": self.max_upload_bytes,
@@ -191,7 +201,8 @@ def build_settings() -> Settings:
         webhooks=webhooks,
         bot_token=_str("DISCORD_BOT_TOKEN"),
         chunk_mb=_int("DISCORD_CHUNK_MB", 20, 1, 24),
-        upload_concurrency=_int("DISCORD_UPLOAD_CONCURRENCY", 3, 1, 16),
+        upload_concurrency=_int("DISCORD_UPLOAD_CONCURRENCY", 0, 0, 64),
+        uploads_per_webhook=_int("DISCORD_UPLOADS_PER_WEBHOOK", 2, 1, 4),
         discord_timeout=_float("DISCORD_TIMEOUT", 120.0, 5.0),
         auth=auth,
         quota_gb=_float("QUOTA_GB", 0.0, 0.0),
