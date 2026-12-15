@@ -2,7 +2,7 @@
 
 Run the web server:
 
-    uv run uvicorn app:app --host 0.0.0.0 --port 9393
+    uv run uvicorn app:app --host 0.0.0.0 --port 3000
 
 Run the CLI (same file, for convenience):
 

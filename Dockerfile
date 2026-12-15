@@ -8,7 +8,7 @@ ENV PYTHONUNBUFFERED=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     DATA_DIR=/data \
     HOST=0.0.0.0 \
-    PORT=9393
+    PORT=3000
 
 WORKDIR /app
 
@@ -24,9 +24,9 @@ RUN pip install --no-cache-dir . \
 USER discdrive
 
 VOLUME ["/data"]
-EXPOSE 9393
+EXPOSE 3000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9393/api/health', timeout=4)"]
+    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3000/api/health', timeout=4)"]
 
 CMD ["python", "-m", "discdrive"]

@@ -12,7 +12,7 @@ WorkingDirectory=/opt/discdrive
 EnvironmentFile=/opt/discdrive/.env
 Environment=DATA_DIR=/var/lib/discdrive
 Environment=HOST=0.0.0.0
-Environment=PORT=9393
+Environment=PORT=3000
 ExecStart=/opt/discdrive/.venv/bin/python -m discdrive
 Restart=on-failure
 RestartSec=3
