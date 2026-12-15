@@ -43,7 +43,8 @@ de trabajadores, sin ORM y sin paso de compilación del frontend.
 
 - Python 3.11+ con FastAPI y Uvicorn
 - SQLite mediante `aiosqlite` (modo WAL), sin migraciones
-- `httpx` para la API REST de Discord
+- `httpx` para la API REST de Discord y el cliente HTTP de la CLI
+- Rich para colores, tablas y barras de progreso en la CLI
 - HTML, CSS y módulos ES sin compilación
 - [Beercss](https://www.jsdelivr.com/package/npm/beercss) y Material Symbols
   desde una CDN, más una hoja de estilos propia
@@ -132,16 +133,25 @@ las aplica.
 
 ## Línea de comandos
 
-El script `ddrive` y `python app.py` exponen los mismos comandos. La CLI habla
-directamente con Discord y SQLite, así que el servidor web no necesita estar
-encendido. Usa el mismo `DATA_DIR` que el servidor.
+El script `ddrive` (y `python app.py`) habla con un servidor DiscDrive en
+ejecución a través de su API HTTP. Así puede apuntar a una instancia local o
+remota, mostrar progreso en vivo con Rich (velocidad, ETA y fragmentos) y dejar
+las subidas en el servidor. Inicia el servidor antes de usar la CLI.
+
+Por defecto la CLI se conecta a `http://127.0.0.1:$PORT` (puerto `3000`). Define
+`DISCDRIVE_URL` o pasa `--server URL` para otro servidor. Si el servidor usa
+`AUTH`, pasa `--auth USUARIO:CONTRASEÑA` o define `DISCDRIVE_AUTH` (si falta, la
+CLI usa `AUTH` de `.env`).
 
 ```bash
 # Subir un archivo
 ddrive up ./informe.pdf /documentos/informe.pdf
 
-# Subir una carpeta de forma recursiva (se crea la carpeta remota si falta)
+# Subir una carpeta de forma recursiva (se crean las carpetas remotas que falten)
 ddrive up ./fotos /copias/fotos
+
+# Enviar varios archivos a la vez (2 por defecto, máximo 16)
+ddrive up ./fotos /copias/fotos --jobs 4
 
 # Descargar un archivo o una carpeta completa
 ddrive down /documentos/informe.pdf ./informe.pdf
@@ -150,21 +160,32 @@ ddrive down /copias/fotos ./restaurado
 # Inspeccionar y gestionar el árbol remoto
 ddrive ls /
 ddrive ls -l /copias
+ddrive search informe
 ddrive mkdir /copias/2026
-ddrive rm /copias/antiguo -y
+ddrive mv /copias/antiguo /copias/2026/antiguo
+ddrive rm /copias/2026/antiguo -y
 ddrive stats
+
+# Servidor remoto con autenticación
+ddrive --server https://drive.example --auth alice:secret ls /
 ```
+
+Las subidas muestran dos fases de progreso, primero los bytes enviados al
+servidor y después los bytes confirmados por Discord, además de progreso por
+archivo y global, velocidad, ETA, recuento de fragmentos y un resumen final.
 
 Opciones útiles:
 
 | Comando | Opción | Significado |
 | --- | --- | --- |
+| `up`, `down` | `-j N`, `--jobs N` | Archivos simultáneos (1–16, por defecto 2). |
 | `up` | `--no-overwrite` | Omite los archivos que ya existen en remoto. |
 | `up`, `down` | `--dry-run` | Muestra lo que haría sin transferir nada. |
 | `down` | `--no-overwrite` | Omite los archivos locales que ya existen. |
 | `rm` | `-y`, `--yes` | No pide confirmación. |
+| global | `--server URL` | URL del servidor (o `DISCDRIVE_URL`). |
+| global | `--auth USUARIO:CONTRASEÑA` | Credenciales HTTP Basic (o `DISCDRIVE_AUTH` / `AUTH`). |
 | global | `--env RUTA` | Lee un archivo `.env` concreto. |
-| global | `--data-dir RUTA` | Sobrescribe `DATA_DIR` para este comando. |
 
 Las rutas remotas son siempre absolutas desde la raíz del drive (`/` es “Mi
 unidad”). Las rutas locales relativas se resuelven desde el directorio actual.
@@ -239,8 +260,8 @@ La interfaz usa la misma API JSON documentada en `/api/docs`:
 | `GET` | `/api/archive?ids=a,b` | ZIP de archivos y carpetas. |
 
 Si defines `AUTH`, todas las rutas excepto `/api/health` piden autenticación HTTP
-Basic. El navegador muestra el diálogo de credenciales; la CLI no se ve afectada
-porque no usa la API HTTP.
+Basic. El navegador muestra el diálogo de credenciales; la CLI usa
+`--auth USUARIO:CONTRASEÑA` o `DISCDRIVE_AUTH` (y si falta, `AUTH` de `.env`).
 
 ## Estructura del proyecto
 
@@ -249,7 +270,8 @@ app.py                    entrada para uvicorn y python app.py
 src/discdrive/
   __main__.py             python -m discdrive
   api.py                  endpoints REST
-  cli.py                  up/down/ls/mkdir/rm/stats
+  apiclient.py            cliente HTTP y rutas para la CLI
+  cli.py                  CLI con Rich: up/down/ls/mkdir/mv/rm/search/stats
   config.py               configuración por entorno
   db.py                   esquema y consultas SQLite
   discord.py              subidas por webhook, renovación y borrado con bot

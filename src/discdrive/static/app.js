@@ -148,6 +148,17 @@ function formatBytes(value) {
   return `${size.toFixed(1)} ${units[index]}`;
 }
 
+function formatDuration(seconds) {
+  const total = Math.max(0, Math.round(Number(seconds) || 0));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  if (hours > 0) {
+    return `${hours}:${String(minutes).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+  }
+  return `${minutes}:${String(secs).padStart(2, "0")}`;
+}
+
 const dateFormatter = new Intl.DateTimeFormat(undefined, {
   year: "numeric",
   month: "short",
@@ -728,8 +739,9 @@ function uploadStatusText(entry) {
   if (entry.status === "uploading") {
     // Phase 1: the browser is still sending the file to the server.
     if (!entry.sentToServer) {
-      const percent = entry.size
-        ? Math.min(100, Math.round((entry.loaded / entry.size) * 100))
+      const sendTotal = entry.uploadTotal || entry.size;
+      const percent = sendTotal
+        ? Math.min(100, Math.round((entry.loaded / sendTotal) * 100))
         : 0;
       return `Sending to server ${percent}%`;
     }
@@ -743,8 +755,11 @@ function uploadStatusText(entry) {
         entry.serverChunksTotal > 0
           ? ` · chunk ${entry.serverChunksDone}/${entry.serverChunksTotal}`
           : "";
-      const hint = entry.external ? " · continues in background" : "";
-      return `${entry.serverPercent}% on Discord${bytes}${chunks}${hint}`;
+      let eta = "";
+      if (entry.serverRate > 0 && entry.serverEta != null) {
+        eta = ` · ${formatBytes(entry.serverRate)}/s · ETA ${formatDuration(entry.serverEta)}`;
+      }
+      return `${entry.serverPercent}% on Discord${bytes}${chunks}${eta}`;
     }
     return "Waiting for Discord…";
   }
@@ -782,8 +797,14 @@ function renderUploads() {
     if (entry.status === "done") {
       progress.value = 100;
     } else if (entry.status === "uploading" && !entry.sentToServer) {
-      // Indeterminate while the browser is still sending the file.
-      progress.removeAttribute("value");
+      // Determinate while the browser sends the body, indeterminate only if
+      // the size is not known yet.
+      const sendTotal = entry.uploadTotal || entry.size;
+      if (sendTotal && entry.loaded > 0) {
+        progress.value = Math.min(100, (entry.loaded / sendTotal) * 100);
+      } else {
+        progress.removeAttribute("value");
+      }
     } else if (entry.serverPercent != null) {
       progress.value = Math.min(100, entry.serverPercent);
     } else if (entry.status === "uploading") {
@@ -871,6 +892,37 @@ function applyServerProgress(entry, info) {
   entry.serverChunksDone = info.chunks_done || 0;
   entry.serverChunksTotal = info.chunks_total || 0;
   if (info.total_bytes) entry.size = info.total_bytes;
+
+  const total = info.total_bytes || entry.size || 0;
+  const bytes = Number(info.discord_bytes) || 0;
+  const now = Date.now();
+  let samples = Array.isArray(entry.serverSamples) ? entry.serverSamples : [];
+  if (samples.length && bytes < samples[samples.length - 1].bytes) samples = [];
+  samples.push({ t: now, bytes });
+  if (samples.length > 60) samples.splice(0, samples.length - 60);
+  entry.serverSamples = samples;
+
+  let rate = 0;
+  const first = samples[0];
+  const dt = (now - first.t) / 1000;
+  if (dt >= 0.4 && bytes > first.bytes) {
+    rate = (bytes - first.bytes) / dt;
+  } else {
+    // Fall back to the server timestamp for the first sample (e.g. a
+    // resumed upload seen mid-flight), ignoring wildly skewed clocks.
+    const started = info.started_at ? Date.parse(info.started_at) : NaN;
+    const elapsed = Number.isFinite(started) ? (now - started) / 1000 : 0;
+    if (elapsed > 0.5 && elapsed < 86400 && bytes > 0) {
+      rate = bytes / elapsed;
+    }
+  }
+  if (rate > 0) {
+    entry.serverRate = rate;
+    entry.serverEta = total > bytes ? (total - bytes) / rate : 0;
+  } else {
+    entry.serverRate = entry.serverRate || 0;
+    entry.serverEta = null;
+  }
 }
 
 async function pollUploads() {
@@ -970,6 +1022,9 @@ async function resumeServerUploads() {
       finished: true,
       sentToServer: true,
       external: true,
+      serverRate: 0,
+      serverEta: null,
+      serverSamples: [],
     };
     applyServerProgress(entry, info);
     state.uploads.set(id, entry);
@@ -989,6 +1044,10 @@ function startUpload(entry) {
   entry.serverBytes = null;
   entry.serverChunksDone = 0;
   entry.serverChunksTotal = 0;
+  entry.serverRate = 0;
+  entry.serverEta = null;
+  entry.serverSamples = [];
+  entry.uploadTotal = 0;
   if (!entry.uploadId) {
     entry.uploadId =
       window.crypto && crypto.randomUUID
@@ -1006,7 +1065,7 @@ function startUpload(entry) {
   xhr.upload.addEventListener("progress", (event) => {
     if (!event.lengthComputable) return;
     entry.loaded = event.loaded;
-    entry.size = event.total || entry.size;
+    entry.uploadTotal = event.total || entry.size;
     scheduleUploadsRender();
   });
 

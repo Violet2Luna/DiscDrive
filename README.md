@@ -41,7 +41,8 @@ worker queue, no ORM and no frontend build step.
 
 - Python 3.11+ with FastAPI and Uvicorn
 - SQLite through `aiosqlite` (WAL mode), no migrations
-- `httpx` for the Discord REST API
+- `httpx` for the Discord REST API and the CLI HTTP client
+- Rich for CLI colors, tables and progress bars
 - Vanilla HTML, CSS and ES modules
 - [Beercss](https://www.jsdelivr.com/package/npm/beercss) and Material Symbols
   from a CDN, plus a small project stylesheet
@@ -130,16 +131,25 @@ does not enforce them.
 
 ## Command line
 
-The `ddrive` console script and `python app.py` expose the same commands. The
-CLI talks to Discord and SQLite directly, so the web server does not need to be
-running. Use the same `DATA_DIR` as the server.
+The `ddrive` console script (and `python app.py`) talks to a running DiscDrive
+server over its HTTP API. That lets it target a local or remote instance, show
+live Rich progress with speed, ETA and chunk counts, and hand uploads to the
+server. Start the server before using the CLI.
+
+By default the CLI connects to `http://127.0.0.1:$PORT` (port `3000`). Set
+`DISCDRIVE_URL` or pass `--server URL` for another host. When the server uses
+`AUTH`, pass `--auth USER:PASSWORD` or set `DISCDRIVE_AUTH` (the CLI falls back
+to `AUTH` from `.env`).
 
 ```bash
 # Upload a file
 ddrive up ./report.pdf /documents/report.pdf
 
-# Upload a folder recursively (the remote folder is created if needed)
+# Upload a folder recursively (missing remote folders are created)
 ddrive up ./photos /backups/photos
+
+# Send several files at once (default 2, max 16)
+ddrive up ./photos /backups/photos --jobs 4
 
 # Download a file or a whole folder
 ddrive down /documents/report.pdf ./report.pdf
@@ -148,21 +158,32 @@ ddrive down /backups/photos ./restored
 # Inspect and manage the remote tree
 ddrive ls /
 ddrive ls -l /backups
+ddrive search report
 ddrive mkdir /backups/2026
-ddrive rm /backups/old -y
+ddrive mv /backups/old /backups/2026/old
+ddrive rm /backups/2026/old -y
 ddrive stats
+
+# Remote server with authentication
+ddrive --server https://drive.example --auth alice:secret ls /
 ```
+
+Uploads show two progress phases, first the bytes sent to the server and then
+the bytes Discord has confirmed, plus per-file and overall progress, speed,
+ETA, chunk counts and a completion summary.
 
 Useful flags:
 
 | Command | Flag | Meaning |
 | --- | --- | --- |
+| `up`, `down` | `-j N`, `--jobs N` | Concurrent files (1–16, default 2). |
 | `up` | `--no-overwrite` | Skip files that already exist remotely. |
 | `up`, `down` | `--dry-run` | Print what would happen without transferring. |
 | `down` | `--no-overwrite` | Skip local files that already exist. |
 | `rm` | `-y`, `--yes` | Do not ask for confirmation. |
+| global | `--server URL` | DiscDrive server URL (or `DISCDRIVE_URL`). |
+| global | `--auth USER:PASSWORD` | HTTP Basic credentials (or `DISCDRIVE_AUTH` / `AUTH`). |
 | global | `--env PATH` | Read a specific `.env` file. |
-| global | `--data-dir PATH` | Override `DATA_DIR` for this command. |
 
 Remote paths are always absolute from the drive root (`/` is “My Drive”).
 Relative local paths are resolved from the current directory. Symlinks are
@@ -239,8 +260,8 @@ The UI uses the same JSON API that is documented at `/api/docs`:
 | `GET` | `/api/archive?ids=a,b` | ZIP of files and folders. |
 
 When `AUTH` is set, every route except `/api/health` requires HTTP Basic auth.
-The browser handles the credentials prompt; the CLI is not affected because it
-does not use the HTTP API.
+The browser handles the credentials prompt; the CLI uses `--auth USER:PASSWORD`
+or `DISCDRIVE_AUTH` (falling back to `AUTH` from `.env`).
 
 ## Project layout
 
@@ -249,7 +270,8 @@ app.py                    entry point for uvicorn and python app.py
 src/discdrive/
   __main__.py             python -m discdrive
   api.py                  REST endpoints
-  cli.py                  up/down/ls/mkdir/rm/stats
+  apiclient.py            HTTP client and path helpers for the CLI
+  cli.py                  Rich CLI: up/down/ls/mkdir/mv/rm/search/stats
   config.py               environment settings
   db.py                   SQLite schema and queries
   discord.py              webhook uploads, bot refresh and deletion

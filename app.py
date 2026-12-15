@@ -4,7 +4,7 @@ Run the web server:
 
     uv run uvicorn app:app --host 0.0.0.0 --port 3000
 
-Run the CLI (same file, for convenience):
+Run the CLI (same file, for convenience). It talks to a running server:
 
     python app.py up ./photo.jpg /backups/photo.jpg
     python app.py down /backups/photo.jpg ./photo.jpg
@@ -20,7 +20,7 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-CLI_COMMANDS = {"up", "down", "ls", "mkdir", "rm", "stats"}
+CLI_COMMANDS = {"up", "down", "ls", "mkdir", "mv", "rm", "search", "stats"}
 
 _args = sys.argv[1:]
 _is_cli = bool(_args) and (
