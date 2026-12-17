@@ -14,7 +14,7 @@ SQLite; the bytes live in Discord channels as chunked attachments.
 | **Files** | Upload, download, rename, move and delete files and folders. Virtual folder tree, recursive operations. |
 | **Browse** | Grid and list views, breadcrumbs, sorting by name, date, size or type. Responsive on phones, tablets and desktops. |
 | **Find** | Server-side search across the whole drive, with the parent path shown for each result. |
-| **Review** | In-browser previews for images (JPEG XL with an automatic JPG fallback), video with audio-language and subtitle switching via Shaka Player, audio, PDF, text/code and the contents of ZIP/7z archives. HTTP range requests for media seeking. |
+| **Review** | In-browser previews for images (JPEG XL with an automatic JPG fallback), video with audio-language and subtitle switching via Movi Player, audio, PDF, text/code and the contents of ZIP/7z archives. HTTP range requests for media seeking. |
 | **Organise** | Multi-select, drag and drop to move items between folders, drag files from the desktop to upload. |
 | **Manage** | Storage statistics, per-channel usage, soft quota, upload progress and ZIP downloads of folders or selections. |
 | **Theme** | Material light/dark theme, following the device preference unless overridden. |
@@ -307,7 +307,7 @@ when two selected items share a name.
 - **Webhook URLs are secrets.** Anyone with a webhook URL can post to that
   channel. Treat them like passwords and do not commit `.env`.
 - **The UI loads assets from CDNs.** Beercss, Material Symbols and Roboto come
-  from jsDelivr/Google Fonts, and the video preview loads Shaka Player
+  from jsDelivr/Google Fonts, and the video preview loads Movi Player
   (Apache-2.0) from jsDelivr on first use (falling back to native `<video>`
   if it cannot load).
   If you need an offline or air-gapped deployment, vendor those assets and

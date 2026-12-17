@@ -1515,17 +1515,13 @@ const TEXT_EXTENSIONS = new Set([
 ]);
 
 const ARCHIVE_PREVIEW_EXTENSIONS = new Set(["zip", "7z"]);
-const SHAKA_VERSION = "5.3.8";
-const SHAKA_BASE = `https://cdn.jsdelivr.net/npm/shaka-player@${SHAKA_VERSION}/dist/`;
-const SHAKA_SCRIPT = `${SHAKA_BASE}shaka-player.experimental-es2021.js`;
-const SHAKA_STYLE = `${SHAKA_BASE}controls.css`;
+const MOVI_PLAYER_URL =
+  "https://cdn.jsdelivr.net/npm/movi-player@0.4.1/dist/element.js";
 const JXL_PROBE =
   "data:image/jxl;base64,/woIkAEBYAALVPISxmZ7YZCQcMQYFx7fnODIskFFJQk=";
 
 let jxlSupportPromise = null;
-let shakaPromise = null;
-let activeShakaPlayer = null;
-let activeShakaUi = null;
+let videoPlayerPromise = null;
 
 function canPreviewText(item) {
   const mime = (item.mime || "").toLowerCase();
@@ -1574,67 +1570,20 @@ function browserSupportsJxl() {
   return jxlSupportPromise;
 }
 
-function loadShakaStyles() {
-  if (document.querySelector('link[data-shaka-controls="true"]')) return;
-  const link = document.createElement("link");
-  link.rel = "stylesheet";
-  link.href = SHAKA_STYLE;
-  link.dataset.shakaControls = "true";
-  document.head.appendChild(link);
-}
-
 function ensureVideoPlayer() {
-  if (window.shaka && window.shaka.Player) return Promise.resolve(window.shaka);
-  if (!shakaPromise) {
-    loadShakaStyles();
-    shakaPromise = new Promise((resolve, reject) => {
-      const script = document.createElement("script");
-      script.src = SHAKA_SCRIPT;
-      script.async = true;
-      script.dataset.shakaPlayer = "true";
-      script.addEventListener("load", () => {
-        if (window.shaka && window.shaka.Player) {
-          window.shaka.polyfill.installAll();
-          resolve(window.shaka);
-        } else {
-          reject(new Error("Shaka Player did not initialise"));
-        }
+  if (window.customElements.get("movi-player")) return Promise.resolve(true);
+  if (!videoPlayerPromise) {
+    videoPlayerPromise = import(MOVI_PLAYER_URL)
+      .then(() => window.customElements.whenDefined("movi-player"))
+      .then(() => true)
+      .catch(() => {
+        videoPlayerPromise = null;
+        return false;
       });
-      script.addEventListener("error", () =>
-        reject(new Error("Could not load Shaka Player")),
-      );
-      document.head.appendChild(script);
-    }).catch(() => {
-      shakaPromise = null;
-      const failed = document.querySelector('script[data-shaka-player="true"]');
-      if (failed) failed.remove();
-      return null;
-    });
   }
-  return shakaPromise;
+  return videoPlayerPromise;
 }
 
-function releaseShakaPlayer(player) {
-  if (activeShakaPlayer === player) {
-    activeShakaPlayer = null;
-    const ui = activeShakaUi;
-    activeShakaUi = null;
-    if (ui) {
-      try {
-        const result = ui.destroy();
-        if (result && typeof result.catch === "function") result.catch(() => {});
-      } catch (error) {
-        /* UI already disposed */
-      }
-    }
-  }
-  try {
-    const result = player.destroy();
-    if (result && typeof result.catch === "function") result.catch(() => {});
-  } catch (error) {
-    /* player already disposed */
-  }
-}
 function setPreviewLoading(message) {
   const wrap = make("div", "preview-loading");
   wrap.setAttribute("role", "status");
@@ -1752,46 +1701,26 @@ function loadImagePreview(item, source, token) {
   });
 }
 
-async function loadVideoPreview(item, source, token) {
+function loadVideoPreview(item, source, token) {
   setPreviewLoading("Loading video player…");
-  const shaka = await ensureVideoPlayer();
-  if (token !== previewToken) return;
-
-  const container = make("div", "video-preview");
-  const video = document.createElement("video");
-  video.playsInline = true;
-  video.setAttribute("playsinline", "");
-  video.preload = "metadata";
-  container.appendChild(video);
-  dom.previewBody.replaceChildren(container);
-
-  if (!shaka) {
-    video.src = source;
-    video.controls = true;
-    return;
-  }
-
-  let player = null;
-  try {
-    player = new shaka.Player();
-    activeShakaPlayer = player;
-    await player.attach(video);
-    if (token !== previewToken) {
-      releaseShakaPlayer(player);
+  ensureVideoPlayer().then((ready) => {
+    if (token !== previewToken) return;
+    if (!ready) {
+      const video = document.createElement("video");
+      video.src = source;
+      video.controls = true;
+      video.preload = "metadata";
+      video.playsInline = true;
+      dom.previewBody.replaceChildren(video);
       return;
     }
-    const ui = new shaka.ui.Overlay(player, container, video);
-    activeShakaUi = ui;
-    ui.configure({ addSeekBar: true });
-    await player.load(source);
-    if (token !== previewToken) releaseShakaPlayer(player);
-  } catch (error) {
-    if (player) releaseShakaPlayer(player);
-    if (token !== previewToken) return;
-    const detail =
-      error && error.message ? error.message : "Unsupported media format.";
-    showPreviewError(`Could not play video: ${detail}`);
-  }
+    const player = document.createElement("movi-player");
+    player.setAttribute("src", source);
+    player.setAttribute("controls", "");
+    player.setAttribute("playsinline", "");
+    player.setAttribute("preload", "metadata");
+    dom.previewBody.replaceChildren(player);
+  });
 }
 
 async function loadArchivePreview(item, token) {
@@ -1829,28 +1758,19 @@ async function loadTextPreview(item, token) {
 }
 
 function stopPreviewMedia() {
-  if (activeShakaPlayer) {
-    const player = activeShakaPlayer;
-    try {
-      const media = player.getMediaElement();
-      if (media && typeof media.pause === "function") media.pause();
-    } catch (error) {
-      /* player already disposed */
-    }
-    releaseShakaPlayer(player);
-    return;
-  }
-  const media = dom.previewBody.querySelector("video, audio");
+  const media = dom.previewBody.querySelector("movi-player, video, audio");
   if (!media) return;
   if (typeof media.pause === "function") {
     try {
       media.pause();
     } catch (error) {
-      /* media already disposed */
+      /* player already disposed */
     }
   }
-  media.removeAttribute("src");
-  if (typeof media.load === "function") media.load();
+  if (media.tagName === "VIDEO" || media.tagName === "AUDIO") {
+    media.removeAttribute("src");
+    if (typeof media.load === "function") media.load();
+  }
 }
 
 function openPreview(item) {

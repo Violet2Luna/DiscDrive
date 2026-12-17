@@ -15,7 +15,7 @@ Discord como adjuntos divididos en fragmentos (chunks).
 | **Archivos** | Subir, descargar, renombrar, mover y eliminar archivos y carpetas. Árbol virtual de carpetas y operaciones recursivas. |
 | **Navegación** | Vistas de cuadrícula y lista, migas de pan, orden por nombre, fecha, tamaño o tipo. Adaptable a teléfonos, tabletas y escritorio. |
 | **Búsqueda** | Búsqueda en todo el drive desde el servidor, mostrando la ruta de cada resultado. |
-| **Vista previa** | Imágenes (JPEG XL con conversión automática a JPG cuando el navegador no lo admite), vídeo con cambio de idioma de audio y subtítulos mediante Shaka Player, audio, PDF, texto/código y contenido de archivos ZIP/7z. Peticiones HTTP por rangos para avanzar en vídeos y audio. |
+| **Vista previa** | Imágenes (JPEG XL con conversión automática a JPG cuando el navegador no lo admite), vídeo con cambio de idioma de audio y subtítulos mediante Movi Player, audio, PDF, texto/código y contenido de archivos ZIP/7z. Peticiones HTTP por rangos para avanzar en vídeos y audio. |
 | **Organización** | Selección múltiple, arrastrar y soltar para mover entre carpetas, y arrastrar archivos del escritorio para subirlos. |
 | **Gestión** | Estadísticas de almacenamiento, uso por canal, cuota blanda, progreso de subida y descarga ZIP de carpetas o selecciones. |
 | **Tema** | Tema Material claro/oscuro; sigue la preferencia del dispositivo salvo que se cambie a mano. |
@@ -310,11 +310,11 @@ seleccionados se llaman igual.
   publicar en ese canal. Trátalas como contraseñas y no subas `.env` al
   repositorio.
 - **La interfaz carga recursos desde CDNs.** Beercss, Material Symbols y Roboto
-  vienen de jsDelivr/Google Fonts, y la vista previa de vídeo carga Shaka Player
-  (Apache-2.0) desde jsDelivr la primera vez (con vuelta a `<video>` nativo si
-  no se puede cargar). Si necesitas un despliegue sin Internet, aloja esos
-  recursos y actualiza `static/index.html`, `static/app.js` y el CSP de
-  `middleware.py`.
+  vienen de jsDelivr/Google Fonts, y la vista previa de vídeo carga Movi Player
+  desde jsDelivr la primera vez (con vuelta a `<video>` nativo si no se
+  puede cargar). La librería es Movi Player (Apache-2.0). Si necesitas un
+  despliegue sin Internet, aloja esos recursos y actualiza
+  `static/index.html`, `static/app.js` y el CSP de `middleware.py`.
 - **No es un servicio de Internet.** No hay cuentas, permisos por usuario ni
   registro de auditoría. Úsalo en una red de confianza o detrás de un proxy con
   autenticación.
