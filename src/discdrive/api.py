@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import os
+import tempfile
 from collections.abc import AsyncIterator
 from pathlib import Path
 
@@ -14,7 +17,13 @@ from starlette.background import BackgroundTask
 from discdrive.config import VERSION, Settings
 from discdrive.db import ROOT_ID
 from discdrive.errors import BadRequest, NotFound
+from discdrive.previews import (
+    archive_format,
+    convert_jxl_to_jpeg,
+    list_archive,
+)
 from discdrive.storage import StorageService
+from discdrive.utils import content_disposition
 
 logger = logging.getLogger("discdrive.api")
 
@@ -217,12 +226,43 @@ async def download_head(
     )
 
 
+def _is_jxl(node: dict[str, object]) -> bool:
+    mime = str(node.get("mime") or "").lower()
+    name = str(node.get("name") or "")
+    return mime in {"image/jxl", "image/jpeg-xl"} or name.lower().endswith(".jxl")
+
+
+async def _read_preview_bytes(storage: StorageService, node_id: str) -> bytes:
+    parts: list[bytes] = []
+    async for data in storage.iter_file(node_id):
+        parts.append(data)
+    return b"".join(parts)
+
+
 @router.get("/files/{node_id}/preview", summary="Stream a file for in-browser preview")
 async def preview(
     node_id: str,
     request: Request,
+    format: str | None = Query(default=None),
     storage: StorageService = Depends(get_storage),
 ) -> Response:
+    if format and format.lower() in {"jpg", "jpeg"}:
+        node = await storage.get_node(node_id)
+        if node["kind"] != "file":
+            raise NotFound("File not found")
+        if not _is_jxl(node):
+            raise BadRequest("format=jpg is only supported for JPEG XL images")
+        raw = await _read_preview_bytes(storage, node_id)
+        jpeg = await asyncio.to_thread(convert_jxl_to_jpeg, raw)
+        filename = Path(str(node["name"])).with_suffix(".jpg").name
+        return Response(
+            content=jpeg,
+            media_type="image/jpeg",
+            headers={
+                "Content-Disposition": content_disposition(filename, inline=True),
+                "Cache-Control": "private, max-age=0, must-revalidate",
+            },
+        )
     return await _download_response(
         request, node_id, storage, inline=True, head=False
     )
@@ -237,6 +277,40 @@ async def preview_head(
     return await _download_response(
         request, node_id, storage, inline=True, head=True
     )
+
+
+@router.get(
+    "/files/{node_id}/archive",
+    summary="List the contents of a ZIP or 7z archive",
+)
+async def archive_preview(
+    node_id: str,
+    storage: StorageService = Depends(get_storage),
+    settings: Settings = Depends(get_settings),
+) -> dict[str, object]:
+    node = await storage.get_node(node_id)
+    if node["kind"] != "file":
+        raise NotFound("File not found")
+    kind = archive_format(str(node["name"]))
+    if kind is None:
+        raise BadRequest("Only ZIP and 7z archives can be previewed")
+
+    temp_dir = settings.data_dir / "tmp"
+    temp_dir.mkdir(parents=True, exist_ok=True)
+    descriptor, raw_path = tempfile.mkstemp(
+        prefix="discdrive-preview-",
+        suffix=f".{kind}",
+        dir=temp_dir,
+    )
+    os.close(descriptor)
+    path = Path(raw_path)
+    try:
+        await storage.download_to_file(node_id, path)
+        return await asyncio.to_thread(
+            list_archive, path, str(node["name"])
+        )
+    finally:
+        path.unlink(missing_ok=True)
 
 
 @router.get("/search", summary="Search items by name")

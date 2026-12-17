@@ -13,6 +13,22 @@ from discdrive.errors import BadRequest, RangeNotSatisfiable
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 _DISCORD_BAD = re.compile(r"[/\\\x00-\x1f\x7f]")
 
+_EXTRA_MIME = {
+    ".7z": "application/x-7z-compressed",
+    ".jxl": "image/jxl",
+    ".mkv": "video/x-matroska",
+    ".m4v": "video/mp4",
+    ".mov": "video/quicktime",
+    ".avi": "video/x-msvideo",
+    ".flv": "video/x-flv",
+    ".wmv": "video/x-ms-wmv",
+    ".ogv": "video/ogg",
+    ".mpg": "video/mpeg",
+    ".mpeg": "video/mpeg",
+    ".srt": "application/x-subrip",
+    ".vtt": "text/vtt",
+}
+
 
 def utcnow() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
@@ -32,6 +48,9 @@ def validate_name(raw: str) -> str:
 
 
 def guess_mime(name: str) -> str:
+    extra = _EXTRA_MIME.get(Path(name).suffix.lower())
+    if extra:
+        return extra
     mime, _ = mimetypes.guess_type(name)
     return mime or "application/octet-stream"
 

@@ -6,6 +6,7 @@ from discdrive.errors import BadRequest, RangeNotSatisfiable
 from discdrive.utils import (
     chunk_filename,
     content_disposition,
+    guess_mime,
     human_size,
     parse_range,
     safe_arcname,
@@ -57,3 +58,11 @@ def test_chunk_filename():
 def test_safe_arcname():
     assert safe_arcname("folder", "../evil.txt") == "folder/evil.txt"
     assert safe_arcname("") == "file"
+
+
+def test_guess_mime_extra_extensions():
+    assert guess_mime("movie.mkv") == "video/x-matroska"
+    assert guess_mime("archive.7z") == "application/x-7z-compressed"
+    assert guess_mime("photo.jxl") == "image/jxl"
+    assert guess_mime("subs.srt") == "application/x-subrip"
+    assert guess_mime("notes.txt") == "text/plain"

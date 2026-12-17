@@ -14,7 +14,7 @@ SQLite; the bytes live in Discord channels as chunked attachments.
 | **Files** | Upload, download, rename, move and delete files and folders. Virtual folder tree, recursive operations. |
 | **Browse** | Grid and list views, breadcrumbs, sorting by name, date, size or type. Responsive on phones, tablets and desktops. |
 | **Find** | Server-side search across the whole drive, with the parent path shown for each result. |
-| **Review** | In-browser previews for images, video, audio, PDF and text/code. HTTP range requests for media seeking. |
+| **Review** | In-browser previews for images (JPEG XL with an automatic JPG fallback), video with audio-language and subtitle switching via Movi Player, audio, PDF, text/code and the contents of ZIP/7z archives. HTTP range requests for media seeking. |
 | **Organise** | Multi-select, drag and drop to move items between folders, drag files from the desktop to upload. |
 | **Manage** | Storage statistics, per-channel usage, soft quota, upload progress and ZIP downloads of folders or selections. |
 | **Theme** | Material light/dark theme, following the device preference unless overridden. |
@@ -254,7 +254,8 @@ The UI uses the same JSON API that is documented at `/api/docs`:
 | `DELETE` | `/api/nodes/{id}` | Delete an item and its contents. |
 | `POST` | `/api/upload` | Multipart upload (`file`, `parent_id`, `overwrite`). |
 | `GET` | `/api/files/{id}/download` | Download with range support. |
-| `GET` | `/api/files/{id}/preview` | Same bytes, `inline` disposition. |
+| `GET` | `/api/files/{id}/preview` | Same bytes, `inline` disposition; add `?format=jpg` for a JPEG XL-to-JPG conversion. |
+| `GET` | `/api/files/{id}/archive` | List entries of a ZIP or 7z archive (up to 1000 entries). |
 | `GET` | `/api/search?q=...` | Search by name. |
 | `GET` | `/api/stats` | Drive and per-channel statistics. |
 | `GET` | `/api/archive?ids=a,b` | ZIP of files and folders. |
@@ -278,6 +279,7 @@ src/discdrive/
   errors.py               exceptions mapped to HTTP status codes
   main.py                 FastAPI app, static files and error handlers
   middleware.py           Basic auth and security headers
+  previews.py             archive listings and JPEG XL conversion
   storage.py              tree logic, chunking, streaming and ZIP archives
   utils.py                names, MIME types, ranges and formatting
   static/                 HTML shell, theme, CSS and ES-module frontend
@@ -304,9 +306,13 @@ when two selected items share a name.
   the channels can read them. There is no end-to-end encryption.
 - **Webhook URLs are secrets.** Anyone with a webhook URL can post to that
   channel. Treat them like passwords and do not commit `.env`.
-- **The UI loads CSS and fonts from a CDN.** If you need an offline or
-  air-gapped deployment, download Beercss, Material Symbols and Roboto and
-  change the links in `static/index.html`.
+- **The UI loads assets from CDNs.** Beercss, Material Symbols and Roboto come
+  from jsDelivr/Google Fonts, and the video preview loads Movi Player
+  (Apache-2.0) from jsDelivr on first use (falling back to native `<video>`
+  if it cannot load).
+  If you need an offline or air-gapped deployment, vendor those assets and
+  update `static/index.html`, `static/app.js`, and the CSP in
+  `middleware.py`.
 - **Not an internet service.** There are no accounts, no per-user permissions
   and no audit log. Run it on a trusted LAN or behind an authenticating proxy.
 - **Soft limits.** Quota and per-file limits are checked by DiscDrive, not by

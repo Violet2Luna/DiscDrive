@@ -16,8 +16,9 @@ SECURITY_HEADERS = {
         "media-src 'self' blob:; "
         "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; "
         "font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net; "
-        "script-src 'self'; "
-        "connect-src 'self'; "
+        "script-src 'self' https://cdn.jsdelivr.net 'wasm-unsafe-eval'; "
+        "connect-src 'self' data: blob: https://cdn.jsdelivr.net; "
+        "worker-src 'self' blob:; "
         "frame-src 'self'; "
         "object-src 'self'; "
         "base-uri 'none'; "
@@ -104,8 +105,14 @@ class SecurityHeadersMiddleware:
                     headers[key] = value
                 # API data changes constantly (uploads, folders); never let a
                 # browser serve a stale listing after an upload completes.
-                if scope["path"].startswith("/api/") and "Cache-Control" not in headers:
-                    headers["Cache-Control"] = "no-store"
+                # Static assets must revalidate too: after a UI update, a cached
+                # old script paired with new markup can break the whole page.
+                path = scope["path"]
+                if "Cache-Control" not in headers:
+                    if path.startswith("/api/"):
+                        headers["Cache-Control"] = "no-store"
+                    elif path.startswith("/static/"):
+                        headers["Cache-Control"] = "no-cache"
             await send(message)
 
         await self.app(scope, receive, send_with_headers)

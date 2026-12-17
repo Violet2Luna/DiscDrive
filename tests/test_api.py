@@ -87,6 +87,105 @@ def test_upload_browse_preview_and_delete(tmp_path):
         assert client.get(f"/api/files/{node_id}/download").status_code == 404
 
 
+def _upload(client, fake, name, data, mime, parent_id="root"):
+    upload = client.post(
+        "/api/upload",
+        files={"file": (name, data, mime)},
+        data={"parent_id": parent_id},
+    )
+    assert upload.status_code == 201, upload.text
+    return upload.json()["node"]["id"]
+
+
+def test_archive_preview_lists_zip_and_7z(tmp_path):
+    import py7zr
+
+    settings = make_settings(tmp_path)
+    app = create_app(settings)
+    with TestClient(app) as client:
+        fake = FakeDiscord()
+        app.state.discord = fake
+        app.state.storage.discord = fake
+
+        bundle = io.BytesIO()
+        with zipfile.ZipFile(bundle, "w") as archive:
+            archive.writestr("docs/a.txt", "hello")
+            archive.writestr("empty/", "")
+        zip_id = _upload(client, fake, "bundle.zip", bundle.getvalue(), "application/zip")
+
+        response = client.get(f"/api/files/{zip_id}/archive")
+        assert response.status_code == 200
+        data = response.json()
+        assert data["format"] == "zip"
+        assert data["total_entries"] == 2
+        assert data["total_size"] == 5
+        assert data["truncated"] is False
+        assert {entry["name"] for entry in data["entries"]} == {"docs/a.txt", "empty/"}
+
+        seven = io.BytesIO()
+        with py7zr.SevenZipFile(seven, "w") as archive:
+            archive.writestr(b"bye", "nested/b.txt")
+        seven_id = _upload(
+            client,
+            fake,
+            "bundle.7z",
+            seven.getvalue(),
+            "application/x-7z-compressed",
+        )
+
+        response = client.get(f"/api/files/{seven_id}/archive")
+        assert response.status_code == 200
+        data = response.json()
+        assert data["format"] == "7z"
+        assert data["total_entries"] == 1
+        assert data["entries"][0]["name"] == "nested/b.txt"
+        assert data["entries"][0]["size"] == 3
+
+        text_id = _upload(client, fake, "notes.txt", b"hello", "text/plain")
+        assert client.get(f"/api/files/{text_id}/archive").status_code == 400
+
+        corrupt_id = _upload(client, fake, "broken.zip", b"not a zip", "application/zip")
+        assert client.get(f"/api/files/{corrupt_id}/archive").status_code == 400
+
+        folder = client.post("/api/folders", json={"name": "nested", "parent_id": "root"})
+        assert folder.status_code == 201
+        folder_id = folder.json()["node"]["id"]
+        assert client.get(f"/api/files/{folder_id}/archive").status_code == 404
+
+
+def test_jxl_preview_conversion_to_jpg(tmp_path):
+    # A 2x2 JPEG XL image; tiny enough to embed and decode without a codec CLI.
+    jxl = base64.b64decode("/woIkAEBYAALVPISxmZ7YZCQcMQYFx7fnODIskFFJQk=")
+    settings = make_settings(tmp_path)
+    app = create_app(settings)
+    with TestClient(app) as client:
+        fake = FakeDiscord()
+        app.state.discord = fake
+        app.state.storage.discord = fake
+
+        jxl_id = _upload(client, fake, "photo.jxl", jxl, "image/jxl")
+
+        original = client.get(f"/api/files/{jxl_id}/preview")
+        assert original.status_code == 200
+        assert original.headers["content-type"] == "image/jxl"
+
+        converted = client.get(f"/api/files/{jxl_id}/preview", params={"format": "jpg"})
+        assert converted.status_code == 200
+        assert converted.headers["content-type"] == "image/jpeg"
+        assert converted.content.startswith(b"\xff\xd8\xff")
+        assert "photo.jpg" in converted.headers["content-disposition"]
+
+        png_id = _upload(client, fake, "pixel.png", b"\x89PNG\r\n\x1a\n", "image/png")
+        refused = client.get(f"/api/files/{png_id}/preview", params={"format": "jpg"})
+        assert refused.status_code == 400
+
+        broken_id = _upload(client, fake, "broken.jxl", b"not jxl", "image/jxl")
+        broken = client.get(
+            f"/api/files/{broken_id}/preview", params={"format": "jpg"}
+        )
+        assert broken.status_code == 400
+
+
 def test_upload_progress_reports_discord_confirmed_bytes(tmp_path):
     settings = make_settings(tmp_path)
     app = create_app(settings)
@@ -160,8 +259,13 @@ def test_basic_auth_and_security_headers(tmp_path):
         index = client.get("/", headers=auth_header("alice", "secret"))
         assert index.status_code == 200
         assert "Content-Security-Policy" in index.headers
-        assert "script-src 'self';" in index.headers["content-security-policy"]
+        csp = index.headers["content-security-policy"]
+        assert "script-src 'self' https://cdn.jsdelivr.net" in csp
+        assert "worker-src 'self' blob:" in csp
         assert index.headers["x-content-type-options"] == "nosniff"
+        asset = client.get("/static/app.js", headers=auth_header("alice", "secret"))
+        assert asset.status_code == 200
+        assert asset.headers["cache-control"] == "no-cache"
 
         docs = client.get("/api/docs", headers=auth_header("alice", "secret"))
         assert docs.status_code == 200

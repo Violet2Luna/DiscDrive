@@ -12,9 +12,12 @@ const dom = {
   statsBtn: $("statsBtn"),
   newFolderBtn: $("newFolderBtn"),
   uploadBtn: $("uploadBtn"),
+  fabUpload: $("fabUpload"),
+  appBar: document.querySelector(".app-bar"),
   setupBanner: $("setupBanner"),
   breadcrumbs: $("breadcrumbs"),
-  viewBtn: $("viewBtn"),
+  gridViewBtn: $("gridViewBtn"),
+  listViewBtn: $("listViewBtn"),
   sortBtn: $("sortBtn"),
   sortLabel: $("sortLabel"),
   selectionBar: $("selectionBar"),
@@ -26,6 +29,8 @@ const dom = {
   searchSummary: $("searchSummary"),
   dropZone: $("dropZone"),
   dropOverlay: $("dropOverlay"),
+  loadingState: $("loadingState"),
+  loadingText: $("loadingText"),
   fileArea: $("fileArea"),
   emptyState: $("emptyState"),
   emptyTitle: $("emptyTitle"),
@@ -40,6 +45,7 @@ const dom = {
   snackbar: $("snackbar"),
   snackbarText: $("snackbarText"),
   snackbarAction: $("snackbarAction"),
+  tooltip: $("tooltip"),
   contextMenu: $("contextMenu"),
   sortMenu: $("sortMenu"),
   folderDialog: $("folderDialog"),
@@ -100,6 +106,7 @@ const state = {
 
 let folderToken = 0;
 let searchToken = 0;
+let previewToken = 0;
 let searchTimer = null;
 let dragDepth = 0;
 let uploadRenderQueued = false;
@@ -183,22 +190,47 @@ function formatDateTime(value) {
   return Number.isNaN(date.getTime()) ? "" : dateTimeFormatter.format(date);
 }
 
+function fileExtension(name) {
+  const clean = String(name || "");
+  const dot = clean.lastIndexOf(".");
+  return dot >= 0 ? clean.slice(dot + 1).toLowerCase() : "";
+}
+
+const IMAGE_EXTENSIONS = new Set([
+  "jpg", "jpeg", "png", "gif", "webp", "svg", "bmp", "ico", "avif", "jxl",
+  "heic", "heif", "tif", "tiff",
+]);
+const VIDEO_EXTENSIONS = new Set([
+  "mp4", "m4v", "mov", "webm", "mkv", "avi", "flv", "wmv", "ogv", "mpg",
+  "mpeg", "3gp",
+]);
+const AUDIO_EXTENSIONS = new Set([
+  "mp3", "wav", "ogg", "flac", "aac", "m4a", "opus", "wma",
+]);
+const CODE_EXTENSIONS = new Set([
+  "js", "mjs", "ts", "tsx", "jsx", "py", "json", "html", "css", "sh", "go",
+  "rs", "java", "c", "cpp", "h", "toml", "yaml", "yml", "xml", "sql",
+]);
+const TEXT_FILE_EXTENSIONS = new Set([
+  "txt", "md", "log", "csv", "ini", "conf", "srt", "vtt", "ass", "ssa", "sub",
+]);
+
 function itemType(item) {
   if (item.kind === "folder") return "folder";
-  const mime = item.mime || "";
+  const mime = (item.mime || "").toLowerCase();
+  const extension = fileExtension(item.name);
   if (mime.startsWith("image/")) return "image";
   if (mime.startsWith("video/")) return "video";
   if (mime.startsWith("audio/")) return "audio";
   if (mime === "application/pdf") return "pdf";
   if (mime.startsWith("text/")) return "text";
-  const extension = (item.name.split(".").pop() || "").toLowerCase();
+  if (IMAGE_EXTENSIONS.has(extension)) return "image";
+  if (VIDEO_EXTENSIONS.has(extension)) return "video";
+  if (AUDIO_EXTENSIONS.has(extension)) return "audio";
+  if (extension === "pdf") return "pdf";
   if (["zip", "rar", "7z", "tar", "gz", "xz", "bz2", "zst"].includes(extension)) return "archive";
-  if (
-    ["js", "mjs", "ts", "tsx", "jsx", "py", "json", "html", "css", "sh", "go", "rs", "java", "c", "cpp", "h", "toml", "yaml", "yml", "xml", "sql"].includes(extension)
-  ) {
-    return "code";
-  }
-  if (["txt", "md", "log", "csv", "ini", "conf"].includes(extension)) return "text";
+  if (CODE_EXTENSIONS.has(extension)) return "code";
+  if (TEXT_FILE_EXTENSIONS.has(extension)) return "text";
   return "file";
 }
 
@@ -358,8 +390,22 @@ async function navigateFolder(id) {
   await loadFolder(id);
 }
 
+function setLoading(loading, label) {
+  dom.fileArea.setAttribute("aria-busy", loading ? "true" : "false");
+  if (dom.loadingState) {
+    dom.loadingState.classList.toggle("hidden", !loading);
+    if (label && dom.loadingText) dom.loadingText.textContent = label;
+  }
+  if (loading) {
+    dom.fileArea.classList.add("hidden");
+    dom.emptyState.classList.add("hidden");
+    hideMenus();
+  }
+}
+
 async function loadFolder(id) {
   const token = ++folderToken;
+  setLoading(true, "Loading folder…");
   try {
     const data = await api(`/api/nodes?parent_id=${encodeURIComponent(id)}`);
     if (token !== folderToken) return;
@@ -379,6 +425,9 @@ async function loadFolder(id) {
     closeSidebar();
     window.scrollTo(0, 0);
   } catch (error) {
+    if (token !== folderToken) return;
+    setLoading(false);
+    dom.fileArea.classList.remove("hidden");
     showSnackbar(`Could not open folder: ${error.message}`);
     if (id !== "root") {
       history.replaceState(null, "", "#/");
@@ -391,6 +440,7 @@ async function runSearch(query, updateHash = true) {
   const token = ++searchToken;
   state.search = query;
   state.selected.clear();
+  if (!state.searchResults) setLoading(true, "Searching…");
   try {
     const data = await api(`/api/search?q=${encodeURIComponent(query)}&limit=100`);
     if (token !== searchToken) return;
@@ -405,6 +455,9 @@ async function runSearch(query, updateHash = true) {
     render();
     closeSidebar();
   } catch (error) {
+    if (token !== searchToken) return;
+    setLoading(false);
+    dom.fileArea.classList.remove("hidden");
     showSnackbar(`Search failed: ${error.message}`);
   }
 }
@@ -430,7 +483,10 @@ async function route() {
 
 function updateNav(name) {
   for (const item of navItems) {
-    item.classList.toggle("active", item.dataset.nav === name);
+    const active = item.dataset.nav === name;
+    item.classList.toggle("active", active);
+    if (active) item.setAttribute("aria-current", "page");
+    else item.removeAttribute("aria-current");
   }
 }
 
@@ -509,7 +565,7 @@ function createCard(item, searching) {
   );
   if (state.selected.has(item.id)) card.classList.add("selected");
 
-  const checkWrap = make("div", "file-check");
+  const checkWrap = make("label", "file-check");
   const checkbox = document.createElement("input");
   checkbox.type = "checkbox";
   checkbox.checked = state.selected.has(item.id);
@@ -547,7 +603,8 @@ function renderFiles() {
   const sorted = sortItems(currentSource());
   dom.fileArea.replaceChildren();
   dom.fileArea.className = `file-area ${state.view}`;
-  dom.fileArea.setAttribute("aria-busy", "false");
+  dom.fileArea.classList.remove("hidden");
+  setLoading(false);
 
   if (sorted.length === 0) {
     dom.emptyState.classList.remove("hidden");
@@ -628,8 +685,8 @@ function updateStatsUI(data) {
   if (dom.statsDialog.open) renderStatsDialog(data);
 }
 
-function renderStatCard(label, value) {
-  const card = make("div", "stat-card");
+function renderStatCard(label, value, options = {}) {
+  const card = make("div", options.featured ? "stat-card featured" : "stat-card");
   card.appendChild(make("div", "stat-value", value));
   card.appendChild(make("div", "stat-label", label));
   return card;
@@ -637,19 +694,28 @@ function renderStatCard(label, value) {
 
 function renderStatsDialog(data) {
   dom.statsContent.replaceChildren();
+
+  // Primary figures: the two numbers that actually describe capacity usage.
+  const primary = make("div", "stats-primary");
+  primary.appendChild(
+    renderStatCard("Used", formatBytes(data.used_bytes), { featured: true }),
+  );
+  primary.appendChild(
+    renderStatCard(
+      "Quota",
+      data.quota_bytes ? formatBytes(data.quota_bytes) : "Unlimited",
+      { featured: true },
+    ),
+  );
+  dom.statsContent.appendChild(primary);
+
+  // Secondary counters: supporting detail, compact tonal cards.
   const grid = make("div", "stats-grid");
-  grid.appendChild(renderStatCard("Used", formatBytes(data.used_bytes)));
   grid.appendChild(renderStatCard("Files", String(data.file_count)));
   grid.appendChild(renderStatCard("Folders", String(data.folder_count)));
   grid.appendChild(renderStatCard("Chunks", String(data.chunk_count)));
   grid.appendChild(renderStatCard("Webhooks", String(data.webhooks)));
   grid.appendChild(renderStatCard("Bot", data.bot ? "Connected" : "Not configured"));
-  grid.appendChild(
-    renderStatCard(
-      "Quota",
-      data.quota_bytes ? formatBytes(data.quota_bytes) : "Unlimited",
-    ),
-  );
   dom.statsContent.appendChild(grid);
 
   if (!data.bot) {
@@ -662,7 +728,7 @@ function renderStatsDialog(data) {
     dom.statsContent.appendChild(note);
   }
 
-  const title = make("h3", "", "Discord channels");
+  const title = make("h3", "stats-section-title", "Discord channels");
   dom.statsContent.appendChild(title);
 
   if (!data.channels || data.channels.length === 0) {
@@ -768,13 +834,20 @@ function uploadStatusText(entry) {
   return "Failed";
 }
 
+function updateFabState() {
+  const panelVisible = !dom.uploadPanel.classList.contains("hidden");
+  document.body.classList.toggle("uploads-open", panelVisible);
+}
+
 function renderUploads() {
   const entries = Array.from(state.uploads.values());
   if (entries.length === 0) {
     dom.uploadPanel.classList.add("hidden");
+    updateFabState();
     return;
   }
   dom.uploadPanel.classList.remove("hidden");
+  updateFabState();
   dom.uploadList.replaceChildren();
 
   let active = 0;
@@ -1260,6 +1333,7 @@ function hideDropOverlay() {
 function hideMenus() {
   dom.contextMenu.classList.add("hidden");
   dom.sortMenu.classList.add("hidden");
+  dom.sortBtn.setAttribute("aria-expanded", "false");
 }
 
 function positionMenu(menu, x, y) {
@@ -1437,21 +1511,231 @@ const TEXT_EXTENSIONS = new Set([
   "txt", "md", "markdown", "log", "csv", "tsv", "json", "xml", "yaml", "yml",
   "toml", "ini", "conf", "js", "mjs", "ts", "tsx", "jsx", "css", "html", "htm",
   "py", "sh", "bash", "zsh", "go", "rs", "java", "c", "h", "cpp", "sql", "env",
+  "srt", "vtt", "ass", "ssa", "sub",
 ]);
 
+const ARCHIVE_PREVIEW_EXTENSIONS = new Set(["zip", "7z"]);
+const MOVI_PLAYER_URL =
+  "https://cdn.jsdelivr.net/npm/movi-player@0.4.1/dist/element.js";
+const JXL_PROBE =
+  "data:image/jxl;base64,/woIkAEBYAALVPISxmZ7YZCQcMQYFx7fnODIskFFJQk=";
+
+let jxlSupportPromise = null;
+let videoPlayerPromise = null;
+
 function canPreviewText(item) {
-  const mime = item.mime || "";
+  const mime = (item.mime || "").toLowerCase();
   if (mime.startsWith("text/")) return true;
   if (
     ["application/json", "application/xml", "application/javascript", "application/x-yaml", "application/toml", "application/x-sh"].includes(mime)
   ) {
     return true;
   }
-  const extension = (item.name.split(".").pop() || "").toLowerCase();
-  return TEXT_EXTENSIONS.has(extension);
+  return TEXT_EXTENSIONS.has(fileExtension(item.name));
 }
 
-async function loadTextPreview(item) {
+function canPreviewArchive(item) {
+  return ARCHIVE_PREVIEW_EXTENSIONS.has(fileExtension(item.name));
+}
+
+function isJxlItem(item) {
+  const mime = (item.mime || "").toLowerCase();
+  return (
+    mime === "image/jxl" ||
+    mime === "image/jpeg-xl" ||
+    fileExtension(item.name) === "jxl"
+  );
+}
+
+function browserSupportsJxl() {
+  if (!jxlSupportPromise) {
+    jxlSupportPromise = new Promise((resolve) => {
+      const probe = new Image();
+      let settled = false;
+      let timer = 0;
+      const finish = (supported) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        probe.onload = null;
+        probe.onerror = null;
+        resolve(supported);
+      };
+      probe.onload = () => finish(probe.naturalWidth > 0);
+      probe.onerror = () => finish(false);
+      probe.src = JXL_PROBE;
+      timer = window.setTimeout(() => finish(false), 2000);
+    });
+  }
+  return jxlSupportPromise;
+}
+
+function ensureVideoPlayer() {
+  if (window.customElements.get("movi-player")) return Promise.resolve(true);
+  if (!videoPlayerPromise) {
+    videoPlayerPromise = import(MOVI_PLAYER_URL)
+      .then(() => window.customElements.whenDefined("movi-player"))
+      .then(() => true)
+      .catch(() => {
+        videoPlayerPromise = null;
+        return false;
+      });
+  }
+  return videoPlayerPromise;
+}
+
+function setPreviewLoading(message) {
+  const wrap = make("div", "preview-loading");
+  wrap.setAttribute("role", "status");
+  wrap.appendChild(document.createElement("progress"));
+  wrap.appendChild(make("span", "", message));
+  dom.previewBody.replaceChildren(wrap);
+}
+
+function showPreviewError(message) {
+  const fallback = make("div", "preview-fallback");
+  fallback.appendChild(iconEl("error"));
+  fallback.appendChild(make("p", "", message));
+  dom.previewBody.replaceChildren(fallback);
+}
+
+function typeForArchiveEntry(entry) {
+  return itemType({
+    kind: entry.is_dir ? "folder" : "file",
+    name: entry.name.replace(/\/+$/, ""),
+    mime: "",
+  });
+}
+
+function renderArchivePreview(data) {
+  const wrap = make("section", "archive-preview");
+  wrap.setAttribute("aria-label", "Archive contents");
+
+  const summary = make("div", "archive-summary");
+  summary.appendChild(iconEl("folder_zip"));
+  const summaryText = make("div", "archive-summary-text");
+  const label = data.format === "7z" ? "7Z archive" : "ZIP archive";
+  summaryText.appendChild(make("strong", "", label));
+  const count = `${data.total_entries} item${data.total_entries === 1 ? "" : "s"}`;
+  summaryText.appendChild(
+    make("span", "", `${count} · ${formatBytes(data.total_size)} uncompressed`),
+  );
+  summary.appendChild(summaryText);
+  wrap.appendChild(summary);
+
+  if (!data.entries || data.entries.length === 0) {
+    wrap.appendChild(make("p", "archive-note", "This archive is empty."));
+  } else {
+    const list = make("ul", "archive-list");
+    for (const entry of data.entries) {
+      const type = typeForArchiveEntry(entry);
+      const row = make("li", "archive-row");
+      const badge = make("span", `archive-icon file-icon type-${type}`);
+      badge.appendChild(iconEl(ICONS[type] || ICONS.file));
+      row.appendChild(badge);
+      const name = make("span", "archive-name", entry.name);
+      name.title = entry.name;
+      row.appendChild(name);
+      row.appendChild(
+        make(
+          "span",
+          "archive-size",
+          entry.is_dir ? "Folder" : formatBytes(entry.size),
+        ),
+      );
+      list.appendChild(row);
+    }
+    wrap.appendChild(list);
+  }
+
+  if (data.truncated) {
+    wrap.appendChild(
+      make(
+        "p",
+        "archive-note",
+        `Showing the first ${data.entries.length} of ${data.total_entries} entries.`,
+      ),
+    );
+  }
+  dom.previewBody.replaceChildren(wrap);
+}
+
+function loadImagePreview(item, source, token) {
+  if (!isJxlItem(item)) {
+    const image = document.createElement("img");
+    image.src = source;
+    image.alt = item.name;
+    dom.previewBody.replaceChildren(image);
+    return;
+  }
+
+  setPreviewLoading("Checking JPEG XL support…");
+  browserSupportsJxl().then((supported) => {
+    if (token !== previewToken) return;
+    const image = document.createElement("img");
+    image.alt = item.name;
+    image.decoding = "async";
+    image.addEventListener(
+      "error",
+      () => {
+        if (token !== previewToken) return;
+        showPreviewError("Could not load this image preview.");
+      },
+      { once: true },
+    );
+    const wrap = make("div", "image-preview");
+    wrap.appendChild(image);
+    if (supported) {
+      image.src = source;
+    } else {
+      image.src = `${source}?format=jpg`;
+      wrap.appendChild(
+        make(
+          "p",
+          "preview-caption",
+          "Preview converted from JPEG XL to JPG because this browser cannot display JXL.",
+        ),
+      );
+    }
+    dom.previewBody.replaceChildren(wrap);
+  });
+}
+
+function loadVideoPreview(item, source, token) {
+  setPreviewLoading("Loading video player…");
+  ensureVideoPlayer().then((ready) => {
+    if (token !== previewToken) return;
+    if (!ready) {
+      const video = document.createElement("video");
+      video.src = source;
+      video.controls = true;
+      video.preload = "metadata";
+      video.playsInline = true;
+      dom.previewBody.replaceChildren(video);
+      return;
+    }
+    const player = document.createElement("movi-player");
+    player.setAttribute("src", source);
+    player.setAttribute("controls", "");
+    player.setAttribute("playsinline", "");
+    player.setAttribute("preload", "metadata");
+    dom.previewBody.replaceChildren(player);
+  });
+}
+
+async function loadArchivePreview(item, token) {
+  setPreviewLoading("Reading archive…");
+  try {
+    const data = await api(`/api/files/${encodeURIComponent(item.id)}/archive`);
+    if (token !== previewToken) return;
+    renderArchivePreview(data);
+  } catch (error) {
+    if (token !== previewToken) return;
+    showPreviewError(`Could not read archive: ${error.message}`);
+  }
+}
+
+async function loadTextPreview(item, token) {
   const pre = make("pre", "", "Loading preview…");
   dom.previewBody.replaceChildren(pre);
   try {
@@ -1461,52 +1745,66 @@ async function loadTextPreview(item) {
     );
     if (!response.ok) throw new Error(await readError(response));
     const text = await response.text();
+    if (token !== previewToken) return;
     const contentRange = response.headers.get("Content-Range") || "";
     const match = contentRange.match(/\/(\d+)$/);
     const total = match ? Number(match[1]) : text.length;
     pre.textContent =
-      text + (total > 1048576 ? "\n\n— Preview truncated at 1 MB —" : "");
+      text + (total > 1048576 ? "\n\nPreview truncated at 1 MB." : "");
   } catch (error) {
+    if (token !== previewToken) return;
     pre.textContent = `Could not load preview: ${error.message}`;
+  }
+}
+
+function stopPreviewMedia() {
+  const media = dom.previewBody.querySelector("movi-player, video, audio");
+  if (!media) return;
+  if (typeof media.pause === "function") {
+    try {
+      media.pause();
+    } catch (error) {
+      /* player already disposed */
+    }
+  }
+  if (media.tagName === "VIDEO" || media.tagName === "AUDIO") {
+    media.removeAttribute("src");
+    if (typeof media.load === "function") media.load();
   }
 }
 
 function openPreview(item) {
   state.contextNode = item;
+  const token = ++previewToken;
+  stopPreviewMedia();
   dom.previewName.textContent = item.name;
   dom.previewMeta.textContent = `${formatBytes(item.size)} · ${formatDateTime(item.updated_at)}`;
   dom.previewIcon.textContent = iconFor(item);
   dom.previewDownload.href = `/api/files/${encodeURIComponent(item.id)}/download`;
   dom.previewBody.replaceChildren();
 
-  const mime = item.mime || "";
   const source = `/api/files/${encodeURIComponent(item.id)}/preview`;
+  const type = itemType(item);
 
-  if (mime.startsWith("image/")) {
-    const image = document.createElement("img");
-    image.src = source;
-    image.alt = item.name;
-    dom.previewBody.appendChild(image);
-  } else if (mime.startsWith("video/")) {
-    const video = document.createElement("video");
-    video.src = source;
-    video.controls = true;
-    video.preload = "metadata";
-    video.playsInline = true;
-    dom.previewBody.appendChild(video);
-  } else if (mime.startsWith("audio/")) {
+  if (type === "image") {
+    loadImagePreview(item, source, token);
+  } else if (type === "video") {
+    loadVideoPreview(item, source, token);
+  } else if (type === "audio") {
     const audio = document.createElement("audio");
     audio.src = source;
     audio.controls = true;
     audio.preload = "metadata";
     dom.previewBody.appendChild(audio);
-  } else if (mime === "application/pdf") {
+  } else if (type === "pdf") {
     const frame = document.createElement("iframe");
     frame.src = source;
     frame.title = item.name;
     dom.previewBody.appendChild(frame);
+  } else if (canPreviewArchive(item)) {
+    loadArchivePreview(item, token);
   } else if (canPreviewText(item)) {
-    loadTextPreview(item);
+    loadTextPreview(item, token);
   } else {
     const fallback = make("div", "preview-fallback");
     fallback.appendChild(iconEl(iconFor(item)));
@@ -1614,8 +1912,8 @@ dom.fileArea.addEventListener("click", (event) => {
     return;
   }
 
-  const checkbox = event.target.closest("[data-select]");
-  if (checkbox) {
+  const checkArea = event.target.closest(".file-check, [data-select]");
+  if (checkArea) {
     event.stopPropagation();
     return;
   }
@@ -1642,7 +1940,7 @@ dom.fileArea.addEventListener("click", (event) => {
 
 dom.fileArea.addEventListener("dblclick", (event) => {
   if (coarsePointer) return;
-  if (event.target.closest("button, input")) return;
+  if (event.target.closest("button, input, .file-check")) return;
   const card = event.target.closest(".file-card");
   if (card) activateItem(itemFromCard(card));
 });
@@ -1838,17 +2136,29 @@ dom.contextMenu.addEventListener("click", async (event) => {
   }
 });
 
+const SORT_LABELS = {
+  name: "Name",
+  modified: "Modified",
+  size: "Size",
+  type: "Type",
+};
+
+function updateSortMenu() {
+  dom.sortLabel.textContent = SORT_LABELS[state.sort] || "Name";
+  for (const option of dom.sortMenu.querySelectorAll("button[data-sort]")) {
+    option.setAttribute(
+      "aria-checked",
+      option.dataset.sort === state.sort ? "true" : "false",
+    );
+  }
+}
+
 dom.sortMenu.addEventListener("click", (event) => {
   const button = event.target.closest("button[data-sort]");
   if (!button) return;
   state.sort = button.dataset.sort;
   storeSet("discdrive-sort", state.sort);
-  dom.sortLabel.textContent = {
-    name: "Name",
-    modified: "Modified",
-    size: "Size",
-    type: "Type",
-  }[state.sort];
+  updateSortMenu();
   hideMenus();
   render();
 });
@@ -1874,18 +2184,20 @@ window.addEventListener("resize", hideMenus);
 
 /* -- Toolbar -------------------------------------------------------------- */
 
-dom.viewBtn.addEventListener("click", () => {
-  state.view = state.view === "grid" ? "list" : "grid";
+function setView(view) {
+  state.view = view === "list" ? "list" : "grid";
   storeSet("discdrive-view", state.view);
   updateViewButton();
   render();
-});
+}
+
+dom.gridViewBtn.addEventListener("click", () => setView("grid"));
+dom.listViewBtn.addEventListener("click", () => setView("list"));
 
 function updateViewButton() {
-  const icon = dom.viewBtn.querySelector("i");
-  if (icon) icon.textContent = state.view === "grid" ? "view_list" : "grid_view";
-  dom.viewBtn.title = state.view === "grid" ? "Switch to list view" : "Switch to grid view";
-  dom.viewBtn.setAttribute("aria-label", dom.viewBtn.title);
+  const isGrid = state.view === "grid";
+  dom.gridViewBtn.setAttribute("aria-pressed", isGrid ? "true" : "false");
+  dom.listViewBtn.setAttribute("aria-pressed", isGrid ? "false" : "true");
 }
 
 dom.sortBtn.addEventListener("click", (event) => {
@@ -1893,10 +2205,62 @@ dom.sortBtn.addEventListener("click", (event) => {
   const rect = dom.sortBtn.getBoundingClientRect();
   if (dom.sortMenu.classList.contains("hidden")) {
     positionMenu(dom.sortMenu, rect.right - 210, rect.bottom + 4);
+    dom.sortBtn.setAttribute("aria-expanded", "true");
   } else {
-    dom.sortMenu.classList.add("hidden");
+    hideMenus();
   }
 });
+
+/* -- Tooltips ------------------------------------------------------------- */
+
+let tooltipTarget = null;
+
+function showTooltip(target) {
+  const text = target.dataset.tooltip;
+  if (!text || !dom.tooltip) return;
+  tooltipTarget = target;
+  dom.tooltip.textContent = text;
+  dom.tooltip.classList.remove("hidden");
+  const targetRect = target.getBoundingClientRect();
+  const tipRect = dom.tooltip.getBoundingClientRect();
+  const left = Math.max(
+    8,
+    Math.min(
+      targetRect.left + targetRect.width / 2 - tipRect.width / 2,
+      window.innerWidth - tipRect.width - 8,
+    ),
+  );
+  let top = targetRect.top - tipRect.height - 8;
+  if (top < 8) top = targetRect.bottom + 8;
+  dom.tooltip.style.left = `${left}px`;
+  dom.tooltip.style.top = `${top}px`;
+}
+
+function hideTooltip() {
+  tooltipTarget = null;
+  if (dom.tooltip) dom.tooltip.classList.add("hidden");
+}
+
+document.addEventListener("pointerover", (event) => {
+  const target = event.target.closest("[data-tooltip]");
+  if (target) showTooltip(target);
+});
+
+document.addEventListener("pointerout", (event) => {
+  if (!tooltipTarget) return;
+  const target = event.target.closest("[data-tooltip]");
+  if (target === tooltipTarget) hideTooltip();
+});
+
+document.addEventListener("focusin", (event) => {
+  const target = event.target.closest("[data-tooltip]");
+  if (target) showTooltip(target);
+});
+
+document.addEventListener("focusout", () => hideTooltip());
+document.addEventListener("click", hideTooltip);
+window.addEventListener("scroll", hideTooltip, { passive: true });
+window.addEventListener("resize", hideTooltip);
 
 /* -- Search --------------------------------------------------------------- */
 
@@ -1971,13 +2335,16 @@ for (const item of navItems) {
 
 /* -- Uploads panel -------------------------------------------------------- */
 
-dom.uploadBtn.addEventListener("click", () => {
+function triggerUpload() {
   if (state.config && !state.config.configured) {
     showSnackbar("Add at least one DISCORD_WEBHOOKS URL to .env and restart.");
     return;
   }
   dom.fileInput.click();
-});
+}
+
+dom.uploadBtn.addEventListener("click", triggerUpload);
+if (dom.fabUpload) dom.fabUpload.addEventListener("click", triggerUpload);
 
 dom.emptyUpload.addEventListener("click", () => {
   if (state.config && !state.config.configured) {
@@ -1997,12 +2364,12 @@ dom.emptyFolder.addEventListener("click", openFolderDialog);
 
 dom.uploadToggle.addEventListener("click", () => {
   dom.uploadPanel.classList.toggle("collapsed");
+  const collapsed = dom.uploadPanel.classList.contains("collapsed");
   const icon = dom.uploadToggle.querySelector("i");
-  if (icon) {
-    icon.textContent = dom.uploadPanel.classList.contains("collapsed")
-      ? "expand_less"
-      : "expand_more";
-  }
+  if (icon) icon.textContent = collapsed ? "expand_less" : "expand_more";
+  dom.uploadToggle.dataset.tooltip = collapsed ? "Expand uploads" : "Collapse uploads";
+  dom.uploadToggle.setAttribute("aria-label", dom.uploadToggle.dataset.tooltip);
+  updateFabState();
 });
 
 dom.uploadClear.addEventListener("click", clearFinishedUploads);
@@ -2127,9 +2494,6 @@ dom.deleteConfirm.addEventListener("click", async () => {
   } else {
     showSnackbar(
       `Deleted ${items.length} item${items.length === 1 ? "" : "s"}`,
-      items.length === 1
-        ? {}
-        : { action: "Undo?", onAction: () => showSnackbar("Deletion is permanent.") },
     );
   }
 });
@@ -2157,6 +2521,8 @@ dom.statsDialog.addEventListener("close", () => {
 });
 
 dom.previewDialog.addEventListener("close", () => {
+  previewToken += 1;
+  stopPreviewMedia();
   dom.previewBody.replaceChildren();
 });
 
@@ -2166,16 +2532,19 @@ window.addEventListener("hashchange", () => {
   route();
 });
 
+function updateAppBarOnScroll() {
+  if (!dom.appBar) return;
+  dom.appBar.classList.toggle("scrolled", window.scrollY > 4);
+}
+
+window.addEventListener("scroll", updateAppBarOnScroll, { passive: true });
+
 async function start() {
   updateThemeIcon();
   updateViewButton();
+  updateSortMenu();
   updateSearchControls();
-  dom.sortLabel.textContent = {
-    name: "Name",
-    modified: "Modified",
-    size: "Size",
-    type: "Type",
-  }[state.sort] || "Name";
+  updateAppBarOnScroll();
 
   try {
     await loadConfig();

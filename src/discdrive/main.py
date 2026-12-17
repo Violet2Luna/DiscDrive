@@ -46,11 +46,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         settings.data_dir.mkdir(parents=True, exist_ok=True)
         tmp_dir = settings.data_dir / "tmp"
         tmp_dir.mkdir(parents=True, exist_ok=True)
-        for stale in tmp_dir.glob("discdrive-*.zip"):
-            try:
-                stale.unlink()
-            except OSError:
-                logger.warning("Could not remove stale archive %s", stale)
+        for pattern in ("discdrive-*.zip", "discdrive-preview-*"):
+            for stale in tmp_dir.glob(pattern):
+                if not stale.is_file():
+                    continue
+                try:
+                    stale.unlink()
+                except OSError:
+                    logger.warning("Could not remove stale preview %s", stale)
         await storage.init()
         logger.info(
             "%s %s ready | webhooks=%d bot=%s auth=%s data=%s",

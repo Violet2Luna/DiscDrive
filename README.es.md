@@ -15,7 +15,7 @@ Discord como adjuntos divididos en fragmentos (chunks).
 | **Archivos** | Subir, descargar, renombrar, mover y eliminar archivos y carpetas. Árbol virtual de carpetas y operaciones recursivas. |
 | **Navegación** | Vistas de cuadrícula y lista, migas de pan, orden por nombre, fecha, tamaño o tipo. Adaptable a teléfonos, tabletas y escritorio. |
 | **Búsqueda** | Búsqueda en todo el drive desde el servidor, mostrando la ruta de cada resultado. |
-| **Vista previa** | Imágenes, vídeo, audio, PDF y texto/código en el navegador. Peticiones HTTP por rangos para avanzar en vídeos y audio. |
+| **Vista previa** | Imágenes (JPEG XL con conversión automática a JPG cuando el navegador no lo admite), vídeo con cambio de idioma de audio y subtítulos mediante Movi Player, audio, PDF, texto/código y contenido de archivos ZIP/7z. Peticiones HTTP por rangos para avanzar en vídeos y audio. |
 | **Organización** | Selección múltiple, arrastrar y soltar para mover entre carpetas, y arrastrar archivos del escritorio para subirlos. |
 | **Gestión** | Estadísticas de almacenamiento, uso por canal, cuota blanda, progreso de subida y descarga ZIP de carpetas o selecciones. |
 | **Tema** | Tema Material claro/oscuro; sigue la preferencia del dispositivo salvo que se cambie a mano. |
@@ -254,7 +254,8 @@ La interfaz usa la misma API JSON documentada en `/api/docs`:
 | `DELETE` | `/api/nodes/{id}` | Elimina un elemento y su contenido. |
 | `POST` | `/api/upload` | Subida multipart (`file`, `parent_id`, `overwrite`). |
 | `GET` | `/api/files/{id}/download` | Descarga con soporte de rangos. |
-| `GET` | `/api/files/{id}/preview` | Los mismos bytes con disposición `inline`. |
+| `GET` | `/api/files/{id}/preview` | Los mismos bytes con disposición `inline`; añade `?format=jpg` para convertir JPEG XL a JPG. |
+| `GET` | `/api/files/{id}/archive` | Lista las entradas de un archivo ZIP o 7z (hasta 1000 entradas). |
 | `GET` | `/api/search?q=...` | Busca por nombre. |
 | `GET` | `/api/stats` | Estadísticas del drive y de cada canal. |
 | `GET` | `/api/archive?ids=a,b` | ZIP de archivos y carpetas. |
@@ -278,6 +279,7 @@ src/discdrive/
   errors.py               excepciones convertidas a códigos HTTP
   main.py                 aplicación FastAPI, archivos estáticos y errores
   middleware.py           autenticación Basic y cabeceras de seguridad
+  previews.py             listado de archivos comprimidos y conversión de JPEG XL
   storage.py              árbol, fragmentos, streaming y archivos ZIP
   utils.py                nombres, tipos MIME, rangos y formato
   static/                 HTML, tema, CSS y frontend en módulos ES
@@ -307,9 +309,12 @@ seleccionados se llaman igual.
 - **Las URLs de webhook son secretos.** Quien tenga una URL de webhook puede
   publicar en ese canal. Trátalas como contraseñas y no subas `.env` al
   repositorio.
-- **La interfaz carga CSS y fuentes desde una CDN.** Si necesitas un despliegue
-  sin Internet, descarga Beercss, Material Symbols y Roboto, y cambia los enlaces
-  de `static/index.html`.
+- **La interfaz carga recursos desde CDNs.** Beercss, Material Symbols y Roboto
+  vienen de jsDelivr/Google Fonts, y la vista previa de vídeo carga Movi Player
+  desde jsDelivr la primera vez (con vuelta a `<video>` nativo si no se
+  puede cargar). La librería es Movi Player (Apache-2.0). Si necesitas un
+  despliegue sin Internet, aloja esos recursos y actualiza
+  `static/index.html`, `static/app.js` y el CSP de `middleware.py`.
 - **No es un servicio de Internet.** No hay cuentas, permisos por usuario ni
   registro de auditoría. Úsalo en una red de confianza o detrás de un proxy con
   autenticación.
