@@ -1764,21 +1764,21 @@ function renderNativeVideo(item, token) {
 }
 
 async function loadVideoPreview(item, token) {
-  // Show the direct preview immediately; the HLS preparation (download +
-  // FFmpeg remux) happens in the background and replaces the preview as
-  // soon as the media info arrives.
-  renderNativeVideo(item, token);
+  setPreviewLoading("Preparing video (downloading the file and remuxing with FFmpeg)…");
   let info;
   try {
     info = await api(`/api/files/${encodeURIComponent(item.id)}/media`);
   } catch (error) {
+    renderNativeVideo(item, token);
     return;
   }
   if (token !== previewToken) return;
   if (!info || info.mode !== "hls" || !info.master_url) {
+    renderNativeVideo(item, token);
     return;
   }
   if (!(await videoJsReady())) {
+    if (token === previewToken) renderNativeVideo(item, token);
     return;
   }
   if (token !== previewToken) return;
