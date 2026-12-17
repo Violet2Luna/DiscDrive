@@ -13,10 +13,10 @@ SECURITY_HEADERS = {
     "Content-Security-Policy": (
         "default-src 'self'; "
         "img-src 'self' data: blob:; "
-        "media-src 'self' blob:; "
+        "media-src 'self' blob: data:; "
         "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; "
         "font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net; "
-        "script-src 'self' https://cdn.jsdelivr.net 'wasm-unsafe-eval'; "
+        "script-src 'self' https://cdn.jsdelivr.net; "
         "connect-src 'self' data: blob: https://cdn.jsdelivr.net; "
         "worker-src 'self' blob:; "
         "frame-src 'self'; "

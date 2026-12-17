@@ -1782,8 +1782,10 @@ dialog.preview[open] {
   overflow-wrap: anywhere;
 }
 
-/* The Movi Player web component renders its own controls and track menus. */
-.preview-body movi-player {
+/* Shaka Player renders its own controls and track menus. */
+.preview-body .video-preview {
+  --shaka-font-family: inherit;
+  --shaka-touch-size: 44px;
   width: 100%;
   height: 100%;
   max-width: 100%;
@@ -1792,6 +1794,20 @@ dialog.preview[open] {
   border-radius: 8px;
   overflow: hidden;
   background: #000000;
+}
+
+.preview-body .video-preview video {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  border-radius: 0;
+  background: #000000;
+}
+
+.video-preview .shaka-overflow-menu button,
+.video-preview .shaka-settings-menu button {
+  min-height: 44px;
 }
 
 .preview-loading {

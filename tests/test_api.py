@@ -260,8 +260,9 @@ def test_basic_auth_and_security_headers(tmp_path):
         assert index.status_code == 200
         assert "Content-Security-Policy" in index.headers
         csp = index.headers["content-security-policy"]
-        assert "script-src 'self' https://cdn.jsdelivr.net" in csp
-        assert "worker-src 'self' blob:" in csp
+        assert "script-src 'self' https://cdn.jsdelivr.net; " in csp
+        assert "media-src 'self' blob: data:; " in csp
+        assert "worker-src 'self' blob:; " in csp
         assert index.headers["x-content-type-options"] == "nosniff"
         asset = client.get("/static/app.js", headers=auth_header("alice", "secret"))
         assert asset.status_code == 200
