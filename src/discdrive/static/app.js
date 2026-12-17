@@ -1515,13 +1515,10 @@ const TEXT_EXTENSIONS = new Set([
 ]);
 
 const ARCHIVE_PREVIEW_EXTENSIONS = new Set(["zip", "7z"]);
-const MOVI_PLAYER_URL =
-  "https://cdn.jsdelivr.net/npm/movi-player@0.4.1/dist/element.js";
 const JXL_PROBE =
   "data:image/jxl;base64,/woIkAEBYAALVPISxmZ7YZCQcMQYFx7fnODIskFFJQk=";
 
 let jxlSupportPromise = null;
-let videoPlayerPromise = null;
 
 function canPreviewText(item) {
   const mime = (item.mime || "").toLowerCase();
@@ -1568,20 +1565,6 @@ function browserSupportsJxl() {
     });
   }
   return jxlSupportPromise;
-}
-
-function ensureVideoPlayer() {
-  if (window.customElements.get("movi-player")) return Promise.resolve(true);
-  if (!videoPlayerPromise) {
-    videoPlayerPromise = import(MOVI_PLAYER_URL)
-      .then(() => window.customElements.whenDefined("movi-player"))
-      .then(() => true)
-      .catch(() => {
-        videoPlayerPromise = null;
-        return false;
-      });
-  }
-  return videoPlayerPromise;
 }
 
 function setPreviewLoading(message) {
@@ -1701,28 +1684,6 @@ function loadImagePreview(item, source, token) {
   });
 }
 
-function loadVideoPreview(item, source, token) {
-  setPreviewLoading("Loading video player…");
-  ensureVideoPlayer().then((ready) => {
-    if (token !== previewToken) return;
-    if (!ready) {
-      const video = document.createElement("video");
-      video.src = source;
-      video.controls = true;
-      video.preload = "metadata";
-      video.playsInline = true;
-      dom.previewBody.replaceChildren(video);
-      return;
-    }
-    const player = document.createElement("movi-player");
-    player.setAttribute("src", source);
-    player.setAttribute("controls", "");
-    player.setAttribute("playsinline", "");
-    player.setAttribute("preload", "metadata");
-    dom.previewBody.replaceChildren(player);
-  });
-}
-
 async function loadArchivePreview(item, token) {
   setPreviewLoading("Reading archive…");
   try {
@@ -1757,18 +1718,139 @@ async function loadTextPreview(item, token) {
   }
 }
 
-function stopPreviewMedia() {
-  const media = dom.previewBody.querySelector("movi-player, video, audio");
-  if (!media) return;
-  if (typeof media.pause === "function") {
+let videoJsPromise = null;
+
+function videoJsReady() {
+  const tags = ["video-player", "video-skin", "hlsjs-video"];
+  if (tags.every((tag) => customElements.get(tag))) {
+    return Promise.resolve(true);
+  }
+  if (!videoJsPromise) {
+    videoJsPromise = Promise.race([
+      Promise.all(tags.map((tag) => customElements.whenDefined(tag))).then(() => true),
+      new Promise((resolve) => window.setTimeout(() => resolve(false), 6000)),
+    ]).then((ready) => {
+      if (!ready) videoJsPromise = null;
+      return ready;
+    });
+  }
+  return videoJsPromise;
+}
+
+function renderNativeVideo(item, token) {
+  if (token !== previewToken) return;
+  const video = document.createElement("video");
+  video.src = `/api/files/${encodeURIComponent(item.id)}/preview`;
+  video.controls = true;
+  video.preload = "metadata";
+  video.playsInline = true;
+  video.addEventListener(
+    "error",
+    () => {
+      if (token !== previewToken) return;
+      const fallback = make("div", "preview-fallback");
+      fallback.appendChild(iconEl("error"));
+      fallback.appendChild(
+        make("p", "", "This video could not be played in the browser. Download it to watch it."),
+      );
+      const link = make("a", "button", "Download");
+      link.href = `/api/files/${encodeURIComponent(item.id)}/download`;
+      fallback.appendChild(link);
+      dom.previewBody.replaceChildren(fallback);
+    },
+    { once: true },
+  );
+  dom.previewBody.replaceChildren(video);
+}
+
+async function loadVideoPreview(item, token) {
+  setPreviewLoading("Preparing video…");
+  let info;
+  try {
+    info = await api(`/api/files/${encodeURIComponent(item.id)}/media`);
+  } catch (error) {
+    renderNativeVideo(item, token);
+    return;
+  }
+  if (token !== previewToken) return;
+  if (!info || info.mode !== "hls" || !info.master_url) {
+    renderNativeVideo(item, token);
+    return;
+  }
+  if (!(await videoJsReady())) {
+    if (token === previewToken) renderNativeVideo(item, token);
+    return;
+  }
+  if (token !== previewToken) return;
+
+  const wrapper = make("div", "video-preview");
+  if (info.width && info.height) {
+    wrapper.style.setProperty("--video-aspect", String(info.width / info.height));
+    wrapper.style.setProperty("--video-aspect-ratio", `${info.width} / ${info.height}`);
+  }
+  const player = document.createElement("video-player");
+  const skin = document.createElement("video-skin");
+  skin.className = "dd-video-skin";
+  const media = document.createElement("hlsjs-video");
+  media.setAttribute("playsinline", "");
+  media.setAttribute("preload", "metadata");
+  media.setAttribute("src", info.master_url);
+  media.source = {
+    src: info.master_url,
+    type: "application/vnd.apple.mpegurl",
+    preferPlayback: "mse",
+  };
+  for (const subtitle of info.subtitles || []) {
+    if (!subtitle.url) continue;
+    const track = document.createElement("track");
+    track.kind = "subtitles";
+    track.src = subtitle.url;
+    track.srclang = subtitle.language || "und";
+    track.label = subtitle.label || "Subtitles";
+    media.appendChild(track);
+  }
+  let fellBack = false;
+  media.addEventListener("error", () => {
+    if (token !== previewToken || fellBack) return;
+    fellBack = true;
     try {
       media.pause();
     } catch (error) {
-      /* player already disposed */
+      /* element already torn down */
     }
-  }
-  if (media.tagName === "VIDEO" || media.tagName === "AUDIO") {
+    renderNativeVideo(item, token);
+  });
+  skin.appendChild(media);
+  player.appendChild(skin);
+  wrapper.appendChild(player);
+  dom.previewBody.replaceChildren(wrapper);
+}
+
+function stopPreviewMedia() {
+  const elements = dom.previewBody.querySelectorAll("hlsjs-video, video, audio");
+  for (const media of elements) {
+    try {
+      media.pause();
+    } catch (error) {
+      /* ignore */
+    }
+    if (media.localName === "hlsjs-video") {
+      try {
+        media.removeAttribute("src");
+      } catch (error) {
+        /* ignore */
+      }
+      try {
+        if (media.engine && typeof media.engine.destroy === "function") {
+          media.engine.destroy();
+        }
+      } catch (error) {
+        /* ignore */
+      }
+      continue;
+    }
     media.removeAttribute("src");
+    for (const source of media.querySelectorAll("source")) source.remove();
     if (typeof media.load === "function") media.load();
   }
 }
@@ -1789,7 +1871,7 @@ function openPreview(item) {
   if (type === "image") {
     loadImagePreview(item, source, token);
   } else if (type === "video") {
-    loadVideoPreview(item, source, token);
+    loadVideoPreview(item, token);
   } else if (type === "audio") {
     const audio = document.createElement("audio");
     audio.src = source;

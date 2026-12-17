@@ -17,6 +17,7 @@ from starlette.background import BackgroundTask
 from discdrive.config import VERSION, Settings
 from discdrive.db import ROOT_ID
 from discdrive.errors import BadRequest, NotFound
+from discdrive.media import MediaService
 from discdrive.previews import (
     archive_format,
     convert_jxl_to_jpeg,
@@ -36,6 +37,10 @@ def get_storage(request: Request) -> StorageService:
 
 def get_settings(request: Request) -> Settings:
     return request.app.state.settings
+
+
+def get_media(request: Request) -> MediaService:
+    return request.app.state.media
 
 
 class FolderCreate(BaseModel):
@@ -276,6 +281,43 @@ async def preview_head(
 ) -> Response:
     return await _download_response(
         request, node_id, storage, inline=True, head=True
+    )
+
+
+@router.get(
+    "/files/{node_id}/media",
+    summary="Prepare a video preview and list its audio and subtitle tracks",
+)
+async def media_info(
+    node_id: str,
+    media: MediaService = Depends(get_media),
+) -> dict[str, object]:
+    return await media.info(node_id)
+
+
+@router.get(
+    "/files/{node_id}/media/{asset_path:path}",
+    summary="Serve a generated HLS playlist, segment or WebVTT subtitle",
+)
+async def media_asset(
+    node_id: str,
+    asset_path: str,
+    storage: StorageService = Depends(get_storage),
+    media: MediaService = Depends(get_media),
+) -> Response:
+    node = await storage.get_node(node_id)
+    if node is None or node["kind"] != "file":
+        raise NotFound("File not found")
+    path, media_type = media.asset(node_id, asset_path)
+    cache_control = (
+        "private, max-age=0, must-revalidate"
+        if asset_path.endswith(".m3u8")
+        else "private, max-age=3600"
+    )
+    return FileResponse(
+        path,
+        media_type=media_type,
+        headers={"Cache-Control": cache_control},
     )
 
 

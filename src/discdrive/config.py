@@ -78,6 +78,10 @@ class Settings:
     webhook_avatar_url: str = ""
     bot_gateway: bool = True
     bot_presence_text: str = ""
+    media_cache_mb: int = 2048
+    media_timeout: float = 1800.0
+    ffmpeg_bin: str = "ffmpeg"
+    ffprobe_bin: str = "ffprobe"
 
     @property
     def chunk_bytes(self) -> int:
@@ -214,6 +218,10 @@ def build_settings() -> Settings:
         webhook_avatar_url=webhook_avatar_url,
         bot_gateway=_bool("DISCORD_BOT_GATEWAY", True),
         bot_presence_text=bot_presence_text,
+        media_cache_mb=_int("MEDIA_CACHE_MB", 2048, 0),
+        media_timeout=_float("MEDIA_TIMEOUT", 1800.0, 5.0),
+        ffmpeg_bin=_str("FFMPEG_BIN", "ffmpeg") or "ffmpeg",
+        ffprobe_bin=_str("FFPROBE_BIN", "ffprobe") or "ffprobe",
     )
 
 

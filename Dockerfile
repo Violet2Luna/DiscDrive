@@ -16,6 +16,10 @@ COPY pyproject.toml README.md LICENSE ./
 COPY src ./src
 COPY app.py ./
 
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+
 RUN pip install --no-cache-dir . \
     && useradd --system --uid 10001 --home-dir /app --shell /usr/sbin/nologin discdrive \
     && mkdir -p /data \

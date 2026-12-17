@@ -15,7 +15,7 @@ Discord como adjuntos divididos en fragmentos (chunks).
 | **Archivos** | Subir, descargar, renombrar, mover y eliminar archivos y carpetas. Árbol virtual de carpetas y operaciones recursivas. |
 | **Navegación** | Vistas de cuadrícula y lista, migas de pan, orden por nombre, fecha, tamaño o tipo. Adaptable a teléfonos, tabletas y escritorio. |
 | **Búsqueda** | Búsqueda en todo el drive desde el servidor, mostrando la ruta de cada resultado. |
-| **Vista previa** | Imágenes (JPEG XL con conversión automática a JPG cuando el navegador no lo admite), vídeo con cambio de idioma de audio y subtítulos mediante Movi Player, audio, PDF, texto/código y contenido de archivos ZIP/7z. Peticiones HTTP por rangos para avanzar en vídeos y audio. |
+| **Vista previa** | Imágenes (JPEG XL con conversión automática a JPG cuando el navegador no lo admite), vídeo con cambio de pista de audio y subtítulos (Video.js 10 y remux HLS con FFmpeg en el servidor, con reproducción directa como alternativa), audio, PDF, texto/código y contenido de archivos ZIP/7z. Peticiones HTTP por rangos para avanzar en vídeos y audio. |
 | **Organización** | Selección múltiple, arrastrar y soltar para mover entre carpetas, y arrastrar archivos del escritorio para subirlos. |
 | **Gestión** | Estadísticas de almacenamiento, uso por canal, cuota blanda, progreso de subida y descarga ZIP de carpetas o selecciones. |
 | **Tema** | Tema Material claro/oscuro; sigue la preferencia del dispositivo salvo que se cambie a mano. |
@@ -36,7 +36,13 @@ de trabajadores, sin ORM y sin paso de compilación del frontend.
 4. Las descargas se transmiten fragmento a fragmento desde la CDN de Discord. Los
    rangos HTTP se traducen a los fragmentos correspondientes, así que se puede
    avanzar en vídeos y audio.
-5. Si hay un token de bot configurado, se renuevan las URLs firmadas caducadas y
+5. Para las vistas previas de vídeo, FFmpeg (si está instalado) convierte el
+   archivo una vez en un flujo HLS en caché con una pista de audio separada por
+   cada pista de audio y subtítulos WebVTT para los subtítulos de texto. Video.js
+   en el navegador permite cambiar entre ellos; sin FFmpeg o con archivos no
+   compatibles la interfaz usa la reproducción directa, y la caché se elimina por
+   uso menos reciente cuando supera `MEDIA_CACHE_MB`.
+6. Si hay un token de bot configurado, se renuevan las URLs firmadas caducadas y
    se borran los mensajes de Discord al eliminar archivos.
 
 ## Tecnologías
@@ -46,8 +52,11 @@ de trabajadores, sin ORM y sin paso de compilación del frontend.
 - `httpx` para la API REST de Discord y el cliente HTTP de la CLI
 - Rich para colores, tablas y barras de progreso en la CLI
 - HTML, CSS y módulos ES sin compilación
-- [Beercss](https://www.jsdelivr.com/package/npm/beercss) y Material Symbols
-  desde una CDN, más una hoja de estilos propia
+- [Beercss](https://www.jsdelivr.com/package/npm/beercss), Material Symbols y
+  [Video.js 10](https://videojs.org/) desde una CDN, más una hoja de estilos propia
+- FFmpeg/ffprobe en el servidor para las vistas previas HLS (incluido en la
+  imagen Docker; opcional en instalaciones locales, que usan reproducción directa
+  si falta)
 - `uv` para dependencias; `pytest` y `ruff` para las comprobaciones
 
 ## Preparar Discord
@@ -125,6 +134,10 @@ Todo se configura con variables de entorno, también desde `.env`.
 | `QUOTA_GB` | `0` | Cuota blanda en GB; `0` significa sin límite. |
 | `MAX_UPLOAD_MB` | `0` | Límite por archivo en MB; `0` significa sin límite. |
 | `ARCHIVE_MAX_MB` | `4096` | Tamaño máximo de un ZIP generado por la interfaz. |
+| `MEDIA_CACHE_MB` | `2048` | Límite de tamaño de las vistas previas HLS en caché en `DATA_DIR/media-cache`; `0` desactiva la preparación en el servidor y usa reproducción directa. |
+| `MEDIA_TIMEOUT` | `1800` | Tiempo máximo en segundos para el trabajo de FFmpeg/ffprobe sobre un vídeo. |
+| `FFMPEG_BIN` | `ffmpeg` | Binario de FFmpeg usado para las vistas previas HLS. |
+| `FFPROBE_BIN` | `ffprobe` | Binario de ffprobe usado para inspeccionar las pistas multimedia. |
 | `DISCORD_API` | `https://discord.com/api/v10` | URL base de la API, para proxies compatibles. |
 | `DELETE_ORPHANS` | `true` | Borra mensajes de Discord al eliminar archivos; requiere token de bot. |
 
@@ -255,6 +268,8 @@ La interfaz usa la misma API JSON documentada en `/api/docs`:
 | `POST` | `/api/upload` | Subida multipart (`file`, `parent_id`, `overwrite`). |
 | `GET` | `/api/files/{id}/download` | Descarga con soporte de rangos. |
 | `GET` | `/api/files/{id}/preview` | Los mismos bytes con disposición `inline`; añade `?format=jpg` para convertir JPEG XL a JPG. |
+| `GET` | `/api/files/{id}/media` | Prepara una vista previa de vídeo y devuelve la URL del manifiesto y las pistas de audio y subtítulos. |
+| `GET` | `/api/files/{id}/media/{path}` | Sirve las listas HLS, los segmentos y los subtítulos WebVTT generados. |
 | `GET` | `/api/files/{id}/archive` | Lista las entradas de un archivo ZIP o 7z (hasta 1000 entradas). |
 | `GET` | `/api/search?q=...` | Busca por nombre. |
 | `GET` | `/api/stats` | Estadísticas del drive y de cada canal. |
@@ -278,6 +293,7 @@ src/discdrive/
   discord.py              subidas por webhook, renovación y borrado con bot
   errors.py               excepciones convertidas a códigos HTTP
   main.py                 aplicación FastAPI, archivos estáticos y errores
+  media.py                preparación HLS/WebVTT con FFmpeg y caché de vistas previas
   middleware.py           autenticación Basic y cabeceras de seguridad
   previews.py             listado de archivos comprimidos y conversión de JPEG XL
   storage.py              árbol, fragmentos, streaming y archivos ZIP
@@ -309,12 +325,14 @@ seleccionados se llaman igual.
 - **Las URLs de webhook son secretos.** Quien tenga una URL de webhook puede
   publicar en ese canal. Trátalas como contraseñas y no subas `.env` al
   repositorio.
-- **La interfaz carga recursos desde CDNs.** Beercss, Material Symbols y Roboto
-  vienen de jsDelivr/Google Fonts, y la vista previa de vídeo carga Movi Player
-  desde jsDelivr la primera vez (con vuelta a `<video>` nativo si no se
-  puede cargar). La librería es Movi Player (Apache-2.0). Si necesitas un
-  despliegue sin Internet, aloja esos recursos y actualiza
-  `static/index.html`, `static/app.js` y el CSP de `middleware.py`.
+- **La interfaz carga recursos desde CDNs.** Beercss, Material Symbols, Roboto
+  y Video.js 10 vienen de jsDelivr/Google Fonts. Si necesitas un despliegue
+  sin Internet, aloja esos recursos y actualiza `static/index.html` y el CSP
+  de `middleware.py`.
+- **Las vistas previas de vídeo usan disco local y CPU.** FFmpeg descarga el
+  archivo en `DATA_DIR/media-cache`, lo remux a HLS y elimina el archivo
+  después. La primera vista previa de un vídeo grande puede tardar, y la
+  caché se limita con `MEDIA_CACHE_MB`.
 - **No es un servicio de Internet.** No hay cuentas, permisos por usuario ni
   registro de auditoría. Úsalo en una red de confianza o detrás de un proxy con
   autenticación.

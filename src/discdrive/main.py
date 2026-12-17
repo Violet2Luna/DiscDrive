@@ -15,6 +15,7 @@ from discdrive.config import APP_NAME, VERSION, Settings, get_settings
 from discdrive.db import Database
 from discdrive.discord import DiscordClient
 from discdrive.errors import DiscDriveError, RangeNotSatisfiable
+from discdrive.media import MediaService
 from discdrive.middleware import BasicAuthMiddleware, SecurityHeadersMiddleware
 from discdrive.storage import StorageService
 
@@ -40,6 +41,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     db = Database(settings.db_path)
     discord = DiscordClient(settings)
     storage = StorageService(settings, db, discord)
+    media = MediaService(settings, storage)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -55,6 +57,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 except OSError:
                     logger.warning("Could not remove stale preview %s", stale)
         await storage.init()
+        media.setup()
         logger.info(
             "%s %s ready | webhooks=%d bot=%s auth=%s data=%s",
             APP_NAME,
@@ -93,6 +96,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.db = db
     app.state.discord = discord
     app.state.storage = storage
+    app.state.media = media
 
     app.add_middleware(BasicAuthMiddleware, credentials=settings.auth or None)
     app.add_middleware(SecurityHeadersMiddleware)
