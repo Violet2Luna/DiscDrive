@@ -35,7 +35,7 @@ VIDEO_EXTENSIONS = {
     "mp4", "m4v", "mov", "webm", "mkv", "avi", "flv", "wmv", "ogv", "mpg",
     "mpeg", "3gp", "ts", "m2ts", "mts",
 }
-COPY_VIDEO_CODECS = {"h264", "hevc", "vp9", "av1"}
+COPY_VIDEO_CODECS = {"h264", "hevc"}
 TEXT_SUBTITLE_CODECS = {
     "ass", "ssa", "subrip", "webvtt", "mov_text", "text", "microdvd", "mpl2",
     "jacosub", "sami", "realtext", "subviewer", "subviewer1", "vplayer",
@@ -470,8 +470,6 @@ class MediaService:
         ]
         if video_codec in COPY_VIDEO_CODECS:
             cmd += ["-c:v", "copy"]
-            if video_codec == "hevc":
-                cmd += ["-tag:v", "hvc1"]
         else:
             cmd += [
                 "-c:v",
@@ -620,9 +618,6 @@ class MediaService:
             bandwidth = int(size * 8 / duration) if duration and duration > 0 else 1_000_000
 
         video_codec_string = str(video_stream.get("mime_codec_string") or "").strip()
-        if video_codec == "hevc" and video_codec_string.startswith("hev1"):
-            video_codec_string = "hvc1" + video_codec_string[4:]
-
         meta: dict[str, Any] = {
             "mode": "hls",
             "duration": duration,
