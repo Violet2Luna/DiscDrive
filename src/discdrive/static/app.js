@@ -1765,12 +1765,39 @@ function renderNativeVideo(item, token) {
 
 async function loadVideoPreview(item, token) {
   setPreviewLoading("Preparing video (downloading the file and remuxing with FFmpeg)…");
-  let info;
+  let infoPromise;
   try {
-    info = await api(`/api/files/${encodeURIComponent(item.id)}/media`);
+    infoPromise = api(`/api/files/${encodeURIComponent(item.id)}/media`);
   } catch (error) {
     renderNativeVideo(item, token);
     return;
+  }
+  let info = null;
+  let infoSettled = false;
+  infoPromise.then(
+    (value) => {
+      info = value;
+      infoSettled = true;
+    },
+    () => {
+      infoSettled = true;
+    },
+  );
+  while (!infoSettled) {
+    if (token !== previewToken) return;
+    let progress = null;
+    try {
+      progress = await api(`/api/files/${encodeURIComponent(item.id)}/media/progress`);
+    } catch (error) {
+      progress = null;
+    }
+    if (progress && progress.state === "downloading" && progress.total > 0) {
+      const percent = Math.round((progress.done / progress.total) * 100);
+      setPreviewLoading(
+        `Preparing video (downloading the file): ${percent}% (${progress.done}/${progress.total} chunks)`,
+      );
+    }
+    await new Promise((resolve) => setTimeout(resolve, 400));
   }
   if (token !== previewToken) return;
   if (!info || info.mode !== "hls" || !info.master_url) {

@@ -296,6 +296,20 @@ async def media_info(
 
 
 @router.get(
+    "/files/{node_id}/media/progress",
+    summary="Download progress for a video preview being prepared",
+)
+async def media_progress(
+    node_id: str,
+    media: MediaService = Depends(get_media),
+) -> dict[str, object]:
+    progress = media.progress(node_id)
+    if progress is None:
+        return {"state": "idle"}
+    return progress
+
+
+@router.get(
     "/files/{node_id}/media/{asset_path:path}",
     summary="Serve a generated HLS playlist, segment or WebVTT subtitle",
 )

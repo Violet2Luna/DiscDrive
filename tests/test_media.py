@@ -71,6 +71,10 @@ def test_media_preview_extracts_audio_and_subtitle_tracks(tmp_path, sample_video
         missing = client.get(f"/api/files/{node_id}/media/master.m3u8")
         assert missing.status_code == 404
 
+        progress = client.get(f"/api/files/{node_id}/media/progress")
+        assert progress.status_code == 200
+        assert progress.json() == {"state": "idle"}
+
         info = client.get(f"/api/files/{node_id}/media")
         assert info.status_code == 200, info.text
         data = info.json()

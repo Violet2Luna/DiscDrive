@@ -264,6 +264,7 @@ class MediaService:
         self.storage = storage
         self.cache_dir = settings.data_dir / "media-cache"
         self._locks: dict[str, asyncio.Lock] = {}
+        self._progress: dict[str, dict[str, Any]] = {}
 
     @property
     def enabled(self) -> bool:
@@ -363,7 +364,19 @@ class MediaService:
             if not SAFE_SUFFIX.fullmatch(suffix):
                 suffix = ".bin"
             source = work / f"source{suffix}"
-            await self.storage.download_to_file(node_id, source)
+
+            def on_progress(written: int, total: int) -> None:
+                if total > 0:
+                    self._progress[node_id] = {
+                        "state": "downloading",
+                        "done": written,
+                        "total": total,
+                    }
+
+            await self.storage.download_to_file(
+                node_id, source, on_progress=on_progress
+            )
+            self._progress[node_id] = {"state": "ready"}
 
             try:
                 probed = await asyncio.to_thread(
@@ -396,7 +409,11 @@ class MediaService:
             await asyncio.to_thread(self._evict, node_id)
             return meta
         finally:
+            self._progress.pop(node_id, None)
             shutil.rmtree(work, ignore_errors=True)
+
+    def progress(self, node_id: str) -> dict[str, Any] | None:
+        return self._progress.get(node_id)
 
     def _cache_direct(
         self,
