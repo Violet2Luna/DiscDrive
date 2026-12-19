@@ -116,6 +116,75 @@ async def test_gateway_identify_payload_requests_online_presence(tmp_path):
     assert payload["d"]["intents"] == 1
 
 
+class FakeGatewaySocket:
+    def __init__(self) -> None:
+        self.sent: list[dict[str, object]] = []
+
+    async def send(self, data: str) -> None:
+        import json
+
+        self.sent.append(json.loads(data))
+
+
+async def test_gateway_presence_update_switches_between_playing_and_watching(tmp_path):
+    settings = make_settings(tmp_path, bot_presence_text="my files")
+    client = DiscordClient(settings)
+    socket = FakeGatewaySocket()
+    client._gw_ws = socket
+    client._gw_ready = True
+    try:
+        # An override stored before connecting is used by IDENTIFY.
+        assert (
+            await client.set_presence_activity(
+                "DiscDrive · uploading 1 file (50%)", activity_type=0
+            )
+            is True
+        )
+        update = socket.sent[-1]
+        assert update == {
+            "op": 3,
+            "d": {
+                "status": "online",
+                "since": None,
+                "activities": [
+                    {"name": "DiscDrive · uploading 1 file (50%)", "type": 0}
+                ],
+                "afk": False,
+            },
+        }
+        identify = client._identify_payload()
+        assert identify["d"]["presence"]["activities"] == [
+            {"name": "DiscDrive · uploading 1 file (50%)", "type": 0}
+        ]
+
+        assert await client.set_presence_activity(None) is True
+        restored = socket.sent[-1]
+        assert restored["op"] == 3
+        assert restored["d"]["activities"] == [{"name": "my files", "type": 3}]
+        assert client._identify_payload()["d"]["presence"]["activities"] == [
+            {"name": "my files", "type": 3}
+        ]
+    finally:
+        await client.close()
+
+
+async def test_gateway_presence_override_is_kept_while_disconnected(tmp_path):
+    settings = make_settings(tmp_path)
+    client = DiscordClient(settings)
+    try:
+        assert (
+            await client.set_presence_activity(
+                "DiscDrive · uploading 2 files (40%)", activity_type=0
+            )
+            is False
+        )
+        assert client._identify_payload()["d"]["presence"]["activities"] == [
+            {"name": "DiscDrive · uploading 2 files (40%)", "type": 0}
+        ]
+    finally:
+        await client.close()
+
+
 @respx.mock
 async def test_refresh_and_delete(tmp_path):
     settings = make_settings(tmp_path)

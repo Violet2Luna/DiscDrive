@@ -50,6 +50,11 @@ class DiscordClient:
         self._gw_seq: int | None = None
         self._gw_session_id: str | None = None
         self._gw_resume_url: str | None = None
+        self._gw_ws: Any | None = None
+        self._gw_ready = False
+        self._gw_send_lock = asyncio.Lock()
+        self._presence_override: dict[str, Any] | None = None
+        self._presence_sent: dict[str, Any] | None = None
 
     async def close(self) -> None:
         task = self._gateway_task
@@ -326,6 +331,22 @@ class DiscordClient:
 
     # -- bot gateway (presence: keep the bot online) -------------------------
 
+    def _current_activity(self) -> dict[str, Any]:
+        if self._presence_override is not None:
+            return dict(self._presence_override)
+        return {
+            "name": self.settings.bot_presence_text or "DiscDrive",
+            "type": 3,  # Watching
+        }
+
+    def _presence_payload(self) -> dict[str, Any]:
+        return {
+            "status": "online",
+            "since": None,
+            "activities": [self._current_activity()],
+            "afk": False,
+        }
+
     def _identify_payload(self) -> dict[str, Any]:
         return {
             "op": 2,
@@ -337,19 +358,45 @@ class DiscordClient:
                     "browser": "DiscDrive",
                     "device": "DiscDrive",
                 },
-                "presence": {
-                    "status": "online",
-                    "since": None,
-                    "activities": [
-                        {
-                            "name": self.settings.bot_presence_text or "DiscDrive",
-                            "type": 3,  # Watching
-                        }
-                    ],
-                    "afk": False,
-                },
+                "presence": self._presence_payload(),
             },
         }
+
+    async def set_presence_activity(
+        self, name: str | None, *, activity_type: int = 0
+    ) -> bool:
+        """Override the activity while connected; None restores Watching.
+
+        The override is kept while the gateway is offline so the next IDENTIFY
+        or RESUME advertises the latest state. Returns True only when a live
+        PRESENCE_UPDATE (opcode 3) was written to the socket.
+        """
+        if name is None:
+            self._presence_override = None
+        else:
+            clean = " ".join(name.split())[:128] or "DiscDrive"
+            self._presence_override = {"name": clean, "type": int(activity_type)}
+        return await self._send_presence_update()
+
+    async def _send_gateway_json(
+        self, websocket: Any, payload: dict[str, Any]
+    ) -> None:
+        async with self._gw_send_lock:
+            await websocket.send(json.dumps(payload))
+
+    async def _send_presence_update(self) -> bool:
+        websocket = self._gw_ws
+        if websocket is None or not self._gw_ready:
+            return False
+        activity = self._current_activity()
+        payload = {"op": 3, "d": self._presence_payload()}
+        try:
+            await self._send_gateway_json(websocket, payload)
+        except Exception as exc:  # noqa: BLE001 - the gateway loop will reconnect
+            logger.warning("Could not update bot presence: %s", exc)
+            return False
+        self._presence_sent = activity
+        return True
 
     def start_bot_gateway(self) -> asyncio.Task[None] | None:
         """Start (once) the background task that keeps the bot online."""
@@ -398,12 +445,14 @@ class DiscordClient:
         async with ws_connect(
             url, open_timeout=15.0, close_timeout=5.0, ping_interval=None
         ) as websocket:
+            self._gw_ws = websocket
+            self._gw_ready = False
             async def heartbeat(interval: float) -> None:
                 try:
                     while True:
                         await asyncio.sleep(interval)
-                        await websocket.send(
-                            json.dumps({"op": 1, "d": self._gw_seq})
+                        await self._send_gateway_json(
+                            websocket, {"op": 1, "d": self._gw_seq}
                         )
                 except asyncio.CancelledError:
                     raise
@@ -418,20 +467,23 @@ class DiscordClient:
                         interval = float(payload["d"]["heartbeat_interval"]) / 1000.0
                         heartbeat_task = asyncio.create_task(heartbeat(interval))
                         if self._gw_session_id and self._gw_seq is not None:
-                            await websocket.send(
-                                json.dumps(
-                                    {
-                                        "op": 6,
-                                        "d": {
-                                            "token": self.settings.bot_token,
-                                            "session_id": self._gw_session_id,
-                                            "seq": self._gw_seq,
-                                        },
-                                    }
-                                )
+                            await self._send_gateway_json(
+                                websocket,
+                                {
+                                    "op": 6,
+                                    "d": {
+                                        "token": self.settings.bot_token,
+                                        "session_id": self._gw_session_id,
+                                        "seq": self._gw_seq,
+                                    },
+                                },
                             )
                         else:
-                            await websocket.send(json.dumps(self._identify_payload()))
+                            activity = self._current_activity()
+                            await self._send_gateway_json(
+                                websocket, self._identify_payload()
+                            )
+                            self._presence_sent = activity
                     elif op == 0:  # Dispatch
                         if payload.get("s") is not None:
                             self._gw_seq = payload["s"]
@@ -440,9 +492,14 @@ class DiscordClient:
                             self._gw_session_id = data.get("session_id")
                             self._gw_resume_url = data.get("resume_gateway_url")
                             ready = True
+                            self._gw_ready = True
                             logger.info("Bot gateway connected; bot is online")
+                            if self._current_activity() != self._presence_sent:
+                                await self._send_presence_update()
                     elif op == 1:  # Heartbeat request
-                        await websocket.send(json.dumps({"op": 1, "d": self._gw_seq}))
+                        await self._send_gateway_json(
+                            websocket, {"op": 1, "d": self._gw_seq}
+                        )
                     elif op == 7:  # Reconnect requested by Discord
                         raise ConnectionError("gateway requested a reconnect")
                     elif op == 9:  # Invalid session
@@ -453,6 +510,9 @@ class DiscordClient:
                         raise ConnectionError("gateway invalidated the session")
                     # op 11 (heartbeat ACK) and events: nothing to do
             finally:
+                self._gw_ready = False
+                if self._gw_ws is websocket:
+                    self._gw_ws = None
                 if heartbeat_task is not None:
                     heartbeat_task.cancel()
                     await asyncio.gather(heartbeat_task, return_exceptions=True)

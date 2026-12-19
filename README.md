@@ -41,8 +41,11 @@ worker queue, no ORM and no frontend build step.
    WebVTT subtitles for text subtitle tracks. Video.js in the browser switches
    between them; without FFmpeg or for unsupported files the UI uses direct
    playback, and the cache is evicted least-recently-used past `MEDIA_CACHE_MB`.
-6. If a bot token is configured, expired signed attachment URLs are refreshed
-   and Discord messages are deleted when files are removed.
+6. If a bot token is configured, expired signed attachment URLs are refreshed,
+   Discord messages are deleted when files are removed, and the gateway
+   connection keeps the bot online. While uploads run, that connection switches
+   the bot to a "Playing …" activity with the active upload count and progress,
+   then returns to its Watching activity when idle.
 
 ## Stack
 
@@ -119,7 +122,8 @@ All settings are environment variables and can also be placed in `.env`.
 | `DISCORD_WEBHOOK_USERNAME` | empty | Name for webhook posts (empty: the bot's name). |
 | `DISCORD_WEBHOOK_AVATAR_URL` | empty | Avatar URL for webhooks (empty: the bot's avatar). |
 | `DISCORD_BOT_GATEWAY` | `true` | Keep the bot online over a gateway connection. |
-| `DISCORD_BOT_PRESENCE` | empty | Bot "Watching …" activity text (empty: DiscDrive). |
+| `DISCORD_BOT_PRESENCE` | empty | Bot "Watching …" activity text when idle (empty: DiscDrive). |
+| `DISCORD_BOT_UPLOAD_PRESENCE` | `true` | While uploads are active, show them as the bot's "Playing …" activity (count and progress) over the gateway; restore the Watching text when idle. |
 | `HOST` | `0.0.0.0` | Bind address used by `python -m discdrive` and `app.py`. |
 | `PORT` | `3000` | HTTP port. |
 | `LOG_LEVEL` | `info` | `critical`, `error`, `warning`, `info`, `debug` or `trace`. |

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import shutil
 from contextlib import asynccontextmanager
@@ -18,6 +19,7 @@ from discdrive.discord import DiscordClient
 from discdrive.errors import DiscDriveError, RangeNotSatisfiable
 from discdrive.media import MediaService
 from discdrive.middleware import BasicAuthMiddleware, SecurityHeadersMiddleware
+from discdrive.presence import watch_upload_presence
 from discdrive.storage import StorageService
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -76,12 +78,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "No Discord webhooks configured. Set DISCORD_WEBHOOKS in .env "
                 "and restart the server."
             )
+        presence_task: asyncio.Task[None] | None = None
         try:
             discord.start_bot_gateway()
+            if (
+                settings.bot_token
+                and settings.bot_gateway
+                and settings.bot_upload_presence
+            ):
+                presence_task = asyncio.create_task(
+                    watch_upload_presence(settings, storage, discord),
+                    name="discdrive-upload-presence",
+                )
         except Exception as exc:  # noqa: BLE001 - presence must not block startup
             logger.warning("Could not start the bot gateway: %s", exc)
-        yield
-        await discord.close()
+        try:
+            yield
+        finally:
+            if presence_task is not None:
+                presence_task.cancel()
+                await asyncio.gather(presence_task, return_exceptions=True)
+            await discord.close()
 
     app = FastAPI(
         title=f"{APP_NAME} API",

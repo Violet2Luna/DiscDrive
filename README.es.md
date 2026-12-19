@@ -43,8 +43,11 @@ de trabajadores, sin ORM y sin paso de compilación del frontend.
    en el navegador permite cambiar entre ellos; sin FFmpeg o con archivos no
    compatibles la interfaz usa la reproducción directa, y la caché se elimina por
    uso menos reciente cuando supera `MEDIA_CACHE_MB`.
-6. Si hay un token de bot configurado, se renuevan las URLs firmadas caducadas y
-   se borran los mensajes de Discord al eliminar archivos.
+6. Si hay un token de bot configurado, se renuevan las URLs firmadas caducadas,
+   se borran los mensajes de Discord al eliminar archivos y la conexión de
+   gateway mantiene al bot online. Mientras hay subidas, esa conexión cambia el
+   bot a una actividad «Playing …» con la cantidad de subidas activas y su
+   progreso, y vuelve a su actividad Watching cuando queda inactivo.
 
 ## Tecnologías
 
@@ -122,7 +125,8 @@ Todo se configura con variables de entorno, también desde `.env`.
 | `DISCORD_WEBHOOK_USERNAME` | vacío | Nombre para las publicaciones por webhook (vacío: el del bot). |
 | `DISCORD_WEBHOOK_AVATAR_URL` | vacío | Avatar (URL) para los webhooks (vacío: el del bot). |
 | `DISCORD_BOT_GATEWAY` | `true` | Mantener al bot online con una conexión de gateway. |
-| `DISCORD_BOT_PRESENCE` | vacío | Texto de actividad «Watching …» del bot (vacío: DiscDrive). |
+| `DISCORD_BOT_PRESENCE` | vacío | Texto de actividad «Watching …» del bot cuando está inactivo (vacío: DiscDrive). |
+| `DISCORD_BOT_UPLOAD_PRESENCE` | `true` | Mientras hay subidas activas, las muestra como actividad «Playing …» del bot (cantidad y progreso) por el gateway; al terminar restaura el texto Watching. |
 | `HOST` | `0.0.0.0` | Dirección de escucha de `python -m discdrive` y `app.py`. |
 | `PORT` | `3000` | Puerto HTTP. |
 | `LOG_LEVEL` | `info` | `critical`, `error`, `warning`, `info`, `debug` o `trace`. |
