@@ -82,6 +82,10 @@ class Settings:
     media_timeout: float = 1800.0
     ffmpeg_bin: str = "ffmpeg"
     ffprobe_bin: str = "ffprobe"
+    media_video_encoder: str = "libx264"
+    media_max_height: int = 1080
+    media_jobs: int = 2
+    media_prefetch: int = 2
 
     @property
     def key_path(self) -> Path:
@@ -226,6 +230,10 @@ def build_settings() -> Settings:
         media_timeout=_float("MEDIA_TIMEOUT", 1800.0, 5.0),
         ffmpeg_bin=_str("FFMPEG_BIN", "ffmpeg") or "ffmpeg",
         ffprobe_bin=_str("FFPROBE_BIN", "ffprobe") or "ffprobe",
+        media_video_encoder=_str("MEDIA_VIDEO_ENCODER", "libx264") or "libx264",
+        media_max_height=_int("MEDIA_MAX_HEIGHT", 1080, 240),
+        media_jobs=_int("MEDIA_JOBS", 2, 1, 16),
+        media_prefetch=_int("MEDIA_PREFETCH", 2, 0, 8),
     )
 
 

@@ -322,7 +322,7 @@ async def media_asset(
     node = await storage.get_node(node_id)
     if node is None or node["kind"] != "file":
         raise NotFound("File not found")
-    path, media_type = media.asset(node_id, asset_path)
+    path, media_type = await media.asset(node_id, asset_path)
     cache_control = (
         "private, max-age=0, must-revalidate"
         if asset_path.endswith(".m3u8")
