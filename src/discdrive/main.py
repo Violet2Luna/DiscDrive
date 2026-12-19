@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import shutil
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -56,6 +57,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     stale.unlink()
                 except OSError:
                     logger.warning("Could not remove stale preview %s", stale)
+        for stale in tmp_dir.glob("discdrive-upload-*"):
+            if stale.is_dir():
+                shutil.rmtree(stale, ignore_errors=True)
         await storage.init()
         media.setup()
         logger.info(

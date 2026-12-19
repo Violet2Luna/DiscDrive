@@ -20,6 +20,7 @@ from discdrive.apiclient import (
 )
 from discdrive.cli import (
     CliContext,
+    UploadJob,
     _cmd_down,
     _cmd_ls,
     _cmd_mkdir,
@@ -28,8 +29,10 @@ from discdrive.cli import (
     _cmd_search,
     _cmd_stats,
     _cmd_up,
+    _render_upload,
     _resolve_connection,
     _run,
+    _UploadState,
     build_parser,
     format_duration,
     format_eta,
@@ -294,6 +297,39 @@ async def test_up_renders_discord_progress_with_rich(tmp_path):
         assert "→ Discord" in output
         assert "chunks" in output
         assert "3 chunks" in output
+
+
+def test_render_upload_shows_split_and_encrypt_phase(tmp_path):
+    class FakeProgress:
+        def __init__(self):
+            self.kwargs = {}
+
+        def update(self, task_id, **kwargs):
+            self.kwargs = kwargs
+
+    job = UploadJob(
+        local=tmp_path / "video.bin",
+        name="video.bin",
+        parent_id="root",
+        remote_path="/video.bin",
+        size=2 * 1024 * 1024,
+        overwrite=True,
+    )
+    state = _UploadState(
+        job=job,
+        task_id=1,
+        phase="processing",
+        processing_bytes=1024 * 1024,
+        processing_percent=50.0,
+        chunks_prepared=1,
+        chunks_total=2,
+    )
+    progress = FakeProgress()
+    _render_upload(progress, 1, state)
+    assert progress.kwargs["phase"] == "[cyan]split+encrypt[/]"
+    assert progress.kwargs["completed"] == 1024 * 1024
+    assert "1/2 chunks" in progress.kwargs["details"]
+    assert "1.0 MB/2.0 MB" in progress.kwargs["details"]
 
 
 async def test_run_checks_server_webhooks_before_upload(tmp_path):

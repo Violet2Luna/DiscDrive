@@ -8,6 +8,30 @@ from discdrive.errors import BadRequest, Conflict, NotFound, QuotaExceeded
 from tests.conftest import build_service, upload_bytes
 
 
+async def upload_bytes_with_id(
+    storage,
+    parent_id,
+    name,
+    payload,
+    *,
+    upload_id,
+    overwrite=False,
+):
+    async def chunks():
+        step = max(1, len(payload) // 3 or 1)
+        for offset in range(0, len(payload), step):
+            yield payload[offset : offset + step]
+
+    return await storage.upload(
+        parent_id,
+        name,
+        len(payload),
+        chunks(),
+        overwrite=overwrite,
+        upload_id=upload_id,
+    )
+
+
 async def test_folder_lifecycle(storage):
     service, _discord = storage
     docs = await service.create_folder("root", "docs")
@@ -62,6 +86,77 @@ async def test_upload_and_download_roundtrip(storage, tmp_path):
 
     boundary = 1024 * 1024
     assert await collect(boundary - 8, boundary + 8) == payload[boundary - 8 : boundary + 9]
+
+
+async def test_upload_encrypts_chunks_and_obscures_filenames(tmp_path):
+    service, discord = build_service(tmp_path, chunk_mb=1)
+    await service.init()
+
+    payload = (b"secret-content-" * 100_000)  # spans two 1 MB chunks
+    node = await upload_bytes(service, "root", "private-video.mkv", payload)
+    assert node["size"] == len(payload)
+    assert discord.uploads == 2
+
+    key_file = service.settings.key_path
+    assert key_file.parent == service.settings.db_path.parent
+    assert key_file.is_file()
+    assert key_file.stat().st_mode & 0o777 == 0o600
+
+    assert all("private-video" not in name for name in discord.filenames)
+    assert all(name.endswith(".bin") for name in discord.filenames)
+    assert len(set(discord.filenames)) == 2
+    first_chunk = payload[: 1024 * 1024]
+    assert all(first_chunk not in blob for blob in discord.blobs.values())
+
+    destination = tmp_path / "restored.mkv"
+    written, downloaded = await service.download_to_file(node["id"], destination)
+    assert downloaded is True
+    assert written == len(payload)
+    assert destination.read_bytes() == payload
+
+
+async def test_upload_stages_encrypted_chunks_before_discord(tmp_path):
+    service, discord = build_service(tmp_path, chunk_mb=1, upload_concurrency=1)
+    await service.init()
+
+    snapshot_at_first_discord_upload = None
+    original = discord.upload_chunk
+
+    async def tracked(data, filename, *, total_chunks, index, webhook=None):
+        nonlocal snapshot_at_first_discord_upload
+        if snapshot_at_first_discord_upload is None:
+            snapshot_at_first_discord_upload = service.get_upload_progress("up-phase")
+        return await original(
+            data,
+            filename,
+            total_chunks=total_chunks,
+            index=index,
+            webhook=webhook,
+        )
+
+    discord.upload_chunk = tracked  # type: ignore[method-assign]
+    payload = b"z" * (2 * 1024 * 1024 + 50)
+    await upload_bytes_with_id(
+        service, "root", "staged.bin", payload, upload_id="up-phase"
+    )
+
+    assert snapshot_at_first_discord_upload is not None
+    assert snapshot_at_first_discord_upload["stage"] == "discord"
+    assert snapshot_at_first_discord_upload["status"] == "uploading"
+    assert snapshot_at_first_discord_upload["processing_bytes"] == len(payload)
+    assert snapshot_at_first_discord_upload["processing_percent"] == 100.0
+    assert snapshot_at_first_discord_upload["chunks_prepared"] == 3
+    assert snapshot_at_first_discord_upload["chunks_total"] == 3
+    assert snapshot_at_first_discord_upload["discord_bytes"] == 0
+
+    done = service.get_upload_progress("up-phase")
+    assert done is not None
+    assert done["stage"] == "done"
+    assert done["status"] == "done"
+    assert done["discord_bytes"] == len(payload)
+    assert done["chunks_done"] == 3
+    assert done["percent"] == 100.0
+    assert list((tmp_path / "data" / "tmp").iterdir()) == []
 
 
 async def test_overwrite_deletes_old_chunks(tmp_path):

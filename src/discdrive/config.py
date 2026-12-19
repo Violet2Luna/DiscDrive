@@ -84,6 +84,10 @@ class Settings:
     ffprobe_bin: str = "ffprobe"
 
     @property
+    def key_path(self) -> Path:
+        return self.db_path.parent / "discdrive.key"
+
+    @property
     def chunk_bytes(self) -> int:
         return self.chunk_mb * 1024 * 1024
 

@@ -207,8 +207,12 @@ def test_upload_progress_reports_discord_confirmed_bytes(tmp_path):
         assert progress.status_code == 200
         body = progress.json()
         assert body["status"] == "done"
+        assert body["stage"] == "done"
         assert body["discord_bytes"] == 11
         assert body["total_bytes"] == 11
+        assert body["processing_bytes"] == 11
+        assert body["processing_percent"] == 100.0
+        assert body["chunks_prepared"] == 1
         assert body["percent"] == 100.0
 
 

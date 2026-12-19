@@ -26,16 +26,17 @@ de trabajadores, sin ORM y sin paso de compilación del frontend.
 ## Cómo funciona
 
 1. La interfaz (o la CLI) envía un archivo al servidor FastAPI.
-2. El servidor lo divide en fragmentos (20 MB por defecto) y sube cada fragmento
-   mediante uno de tus webhooks de Discord. El envío navegador→servidor y la
-   subida servidor→Discord son fases distintas: una vez que el archivo llega al
-   servidor, cerrar o recargar la pestaña no la detiene. La barra de progreso
-   muestra los bytes confirmados por Discord y, al recargar, se retoma.
+2. El servidor lo divide en fragmentos (20 MB por defecto), cifra cada fragmento
+   y el nombre de su adjunto, y los sube mediante tus webhooks de Discord. El
+   envío navegador→servidor, el troceado y cifrado, y la subida servidor→Discord
+   son fases distintas: una vez que el archivo llega al servidor, cerrar o
+   recargar la pestaña no detiene el trabajo. Las barras de progreso muestran
+   cada fase y, al recargar, se retoma el trabajo del servidor.
 3. SQLite guarda el árbol virtual y una fila por fragmento con su canal, mensaje
    y URL del adjunto.
-4. Las descargas se transmiten fragmento a fragmento desde la CDN de Discord. Los
-   rangos HTTP se traducen a los fragmentos correspondientes, así que se puede
-   avanzar en vídeos y audio.
+4. Las descargas se transmiten fragmento a fragmento desde la CDN de Discord y
+   se descifran al vuelo. Los rangos HTTP se traducen a los fragmentos
+   correspondientes, así que se puede avanzar en vídeos y audio.
 5. Para las vistas previas de vídeo, FFmpeg (si está instalado) convierte el
    archivo una vez en un flujo HLS en caché con una pista de audio separada por
    cada pista de audio y subtítulos WebVTT para los subtítulos de texto. Video.js
@@ -125,7 +126,7 @@ Todo se configura con variables de entorno, también desde `.env`.
 | `HOST` | `0.0.0.0` | Dirección de escucha de `python -m discdrive` y `app.py`. |
 | `PORT` | `3000` | Puerto HTTP. |
 | `LOG_LEVEL` | `info` | `critical`, `error`, `warning`, `info`, `debug` o `trace`. |
-| `DATA_DIR` | `./var` | Base de datos SQLite y directorio temporal de archivos ZIP. |
+| `DATA_DIR` | `./var` | Base de datos SQLite, clave de cifrado (`discdrive.key`) y directorio temporal de archivos ZIP. |
 | `AUTH` | vacío | Autenticación HTTP Basic opcional con formato `usuario:contraseña`. |
 | `DISCORD_CHUNK_MB` | `20` | Tamaño de fragmento en MB (1–24). `20` es el valor seguro; valores mayores solo funcionan si el servidor permite subidas más grandes. |
 | `DISCORD_UPLOADS_PER_WEBHOOK` | `2` | Fragmentos subidos a la vez por webhook (1–4). `2` midió entre 40 y 60 % más rápido que `1`; más valores añaden RAM y riesgo de 429. |
@@ -289,6 +290,7 @@ src/discdrive/
   apiclient.py            cliente HTTP y rutas para la CLI
   cli.py                  CLI con Rich: up/down/ls/mkdir/mv/rm/search/stats
   config.py               configuración por entorno
+  crypto.py               cifrado AES-256-CTR de fragmentos y nombres
   db.py                   esquema y consultas SQLite
   discord.py              subidas por webhook, renovación y borrado con bot
   errors.py               excepciones convertidas a códigos HTTP
@@ -302,10 +304,38 @@ src/discdrive/
 tests/                    pruebas unitarias y de la API
 ```
 
-Los fragmentos remotos se llaman `<nombre>.part001.<ext>` cuando un archivo
-necesita más de un fragmento. Las entradas del ZIP usan el formato
-`<carpeta>/<ruta>` y nombres únicos en el primer nivel si dos elementos
-seleccionados se llaman igual.
+Las entradas del ZIP usan el formato `<carpeta>/<ruta>` y nombres únicos en el
+primer nivel si dos elementos seleccionados se llaman igual.
+
+## Cifrado
+
+DiscDrive cifra los bytes de los archivos y los nombres de los adjuntos de
+Discord antes de subirlos:
+
+- **Fragmentos.** Cada fragmento se cifra con AES-256-CTR. El rango de contador
+  se deriva del ID aleatorio del archivo y del índice del fragmento, así que los
+  fragmentos de un mismo archivo nunca reutilizan el flujo de clave. El texto
+  cifrado mide exactamente lo mismo que el original y las peticiones HTTP por
+  rangos descifran solo la ventana solicitada, por lo que seguir avanzando en
+  vídeos y audio funciona.
+- **Nombres de adjunto en Discord.** Los nombres subidos son tokens cifrados en
+  base64 URL-safe terminados en `.bin` (o `.pNNN.bin` en archivos divididos en
+  varios fragmentos), no el nombre original.
+- **Archivo de clave.** En el primer arranque DiscDrive crea `discdrive.key`
+  junto a la base SQLite (`DATA_DIR`, `./var` por defecto). Contiene una clave
+  aleatoria de 32 bytes en base64 URL-safe y se crea con permisos `0600`. El
+  archivo está ignorado por git. Haz copia junto con la base de datos: perder
+  `discdrive.key` hace irrecuperables los fragmentos remotos existentes, y no
+  hay comando de rotación de clave ni de recifrado.
+- **Qué se oculta y qué no.** El cifrado ocurre en el servidor antes de subir a
+  Discord. Los canales de Discord solo ven fragmentos cifrados y nombres de
+  adjunto opacos, pero los archivos viajan del navegador/CLI al servidor en
+  claro salvo que uses HTTPS, y los metadatos de SQLite (nombres de archivo,
+  carpetas, tamaños, fechas) se guardan sin cifrar. Los fragmentos en claro
+  subidos por versiones anteriores al cifrado no son compatibles.
+- **Sin autenticación.** AES-CTR no añade etiqueta de integridad: quien pueda
+  modificar adjuntos en Discord podría corromper descargas, y DiscDrive no
+  verifica que los bytes descifrados estén intactos.
 
 ## Límites y advertencias
 
@@ -320,8 +350,12 @@ seleccionados se llaman igual.
   contenido, cambiar límites de peticiones o cerrar cuentas. Mantén otra copia de
   lo importante. No uses DiscDrive para contenido ilegal ni para evadir los
   términos de Discord.
-- **Sin cifrado.** Los archivos se suben tal cual. Discord y cualquiera con
-  acceso a los canales puede leerlos. No hay cifrado de extremo a extremo.
+- **Fragmentos cifrados, sin autenticación.** Los fragmentos y los nombres de
+  adjunto en Discord se cifran con AES-256-CTR usando `discdrive.key`, ocultando
+  su contenido y sus nombres en los canales. El modo no añade etiqueta de
+  integridad, así que quien pueda modificar adjuntos del canal podría corromper
+  descargas. Perder `discdrive.key` hace irrecuperables los fragmentos remotos
+  existentes.
 - **Las URLs de webhook son secretos.** Quien tenga una URL de webhook puede
   publicar en ese canal. Trátalas como contraseñas y no subas `.env` al
   repositorio.

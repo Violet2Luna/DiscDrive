@@ -102,6 +102,9 @@ class _UploadState:
     phase: str = "send"
     sent_bytes: int = 0
     server_bytes: int = 0
+    processing_bytes: int = 0
+    processing_percent: float = 0.0
+    chunks_prepared: int = 0
     chunks_done: int = 0
     chunks_total: int = 0
     rate: float = 0.0
@@ -224,10 +227,15 @@ def _render_upload(progress: Progress, task_id: int, state: _UploadState) -> Non
         completed = min(state.sent_bytes, size)
         phase = "[cyan]→ server[/]"
         details = _transfer_details(state.rate, max(0, size - completed), completed, size)
-    elif state.phase == "waiting":
-        completed = 0
-        phase = "[magenta]→ Discord[/]"
-        details = "waiting for Discord…"
+    elif state.phase == "processing":
+        completed = min(state.processing_bytes, size)
+        phase = "[cyan]split+encrypt[/]"
+        chunk_total = state.chunks_total
+        if chunk_total:
+            chunks = f"{min(state.chunks_prepared, chunk_total)}/{chunk_total} chunks"
+        else:
+            chunks = f"{state.chunks_prepared} chunks prepared"
+        details = f"{human_size(completed)}/{human_size(size)} · {chunks}"
     elif state.phase == "discord":
         completed = min(state.server_bytes, size)
         phase = "[magenta]→ Discord[/]"
@@ -345,7 +353,9 @@ def _upload_callbacks(
     def on_eof() -> None:
         if state.phase != "send":
             return
-        state.phase = "waiting"
+        state.phase = "processing"
+        state.processing_bytes = 0
+        state.chunks_prepared = 0
         state.tracker.reset(0)
         state.rate = 0.0
         _render_upload(progress, state.task_id, state)
@@ -478,14 +488,26 @@ async def _poll_uploads(
                 state.error = str(info.get("error") or "upload failed")
                 _render_upload(progress, state.task_id, state)
                 continue
-            state.phase = "discord"
-            total = int(info.get("total_bytes") or state.job.size)
-            state.server_bytes = int(info.get("discord_bytes") or 0)
-            if status == "done":
-                state.server_bytes = max(state.server_bytes, total)
-            state.chunks_done = int(info.get("chunks_done") or 0)
-            state.chunks_total = int(info.get("chunks_total") or 0)
-            state.rate = state.tracker.update(state.server_bytes)
+            state.processing_bytes = int(info.get("processing_bytes") or 0)
+            state.processing_percent = float(info.get("processing_percent") or 0.0)
+            state.chunks_prepared = int(info.get("chunks_prepared") or 0)
+            chunks_total = int(info.get("chunks_total") or state.chunks_total)
+            if chunks_total:
+                state.chunks_total = chunks_total
+            stage = str(info.get("stage") or "")
+            if status == "done" or stage == "discord":
+                if state.phase != "discord":
+                    state.phase = "discord"
+                    state.tracker.reset(0)
+                    state.rate = 0.0
+                total = int(info.get("total_bytes") or state.job.size)
+                state.server_bytes = int(info.get("discord_bytes") or 0)
+                if status == "done":
+                    state.server_bytes = max(state.server_bytes, total)
+                state.chunks_done = int(info.get("chunks_done") or 0)
+                state.rate = state.tracker.update(state.server_bytes)
+            else:
+                state.phase = "processing"
             _render_upload(progress, state.task_id, state)
 
 

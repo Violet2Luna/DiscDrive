@@ -6,6 +6,7 @@ import asyncio
 import logging
 import math
 import os
+import shutil
 import tempfile
 import time
 import uuid
@@ -18,6 +19,7 @@ from typing import Any
 import httpx
 
 from discdrive.config import Settings
+from discdrive.crypto import ChunkCipher
 from discdrive.db import ROOT_ID, Database
 from discdrive.discord import DiscordClient
 from discdrive.errors import (
@@ -29,7 +31,6 @@ from discdrive.errors import (
     QuotaExceeded,
 )
 from discdrive.utils import (
-    chunk_filename,
     content_disposition,
     guess_mime,
     parse_range,
@@ -50,6 +51,7 @@ class StorageService:
         self.settings = settings
         self.db = db
         self.discord = discord
+        self._cipher: ChunkCipher | None = None
         self._hook_cursor = 0
         self._upload_progress: dict[str, dict[str, Any]] = {}
         try:
@@ -62,8 +64,14 @@ class StorageService:
         except (TypeError, ValueError):
             self._supports_webhook_arg = False
 
+    def _get_cipher(self) -> ChunkCipher:
+        if self._cipher is None:
+            self._cipher = ChunkCipher.load_or_create(self.settings.key_path)
+        return self._cipher
+
     async def init(self) -> None:
         await self.db.init()
+        self._get_cipher()
         await self._sweep_pending_chunks()
 
     async def _sweep_pending_chunks(self) -> None:
@@ -112,12 +120,22 @@ class StorageService:
             if total
             else 0.0
         )
+        processing_bytes = entry["processing_bytes"]
+        processing_percent = (
+            round(min(100.0, processing_bytes * 100.0 / total), 1)
+            if total
+            else 0.0
+        )
         return {
             "upload_id": entry["upload_id"],
             "name": entry["name"],
             "parent_id": entry["parent_id"],
             "status": entry["status"],
+            "stage": entry["stage"],
             "total_bytes": total,
+            "processing_bytes": processing_bytes,
+            "processing_percent": processing_percent,
+            "chunks_prepared": entry["chunks_prepared"],
             "discord_bytes": entry["discord_bytes"],
             "chunks_done": entry["chunks_done"],
             "chunks_total": entry["chunks_total"],
@@ -141,7 +159,10 @@ class StorageService:
             "name": name,
             "parent_id": parent_id,
             "status": "uploading",
+            "stage": "processing",
             "total_bytes": total,
+            "processing_bytes": 0,
+            "chunks_prepared": 0,
             "discord_bytes": 0,
             "chunks_done": 0,
             "chunks_total": (
@@ -175,6 +196,8 @@ class StorageService:
         entry = self._upload_progress.get(upload_id)
         if entry is not None:
             entry["status"] = status
+            if status == "done":
+                entry["stage"] = "done"
             entry["error"] = error
             entry["finished_at"] = utcnow()
             entry["_touched"] = time.monotonic()
@@ -432,9 +455,11 @@ class StorageService:
         file_id = uuid.uuid4().hex
         results: list[dict[str, Any]] = []
         pending: set[asyncio.Task[dict[str, Any]]] = set()
+        staged: list[tuple[Path, str, int]] = []
         buffer = bytearray()
         index = 0
         total = 0
+        processed = 0
         uploaded = 0
 
         progress_entry: dict[str, Any] | None = None
@@ -446,6 +471,16 @@ class StorageService:
             )
         if on_progress:
             on_progress(0, size)
+
+        def sync_processing() -> None:
+            if progress_entry is None:
+                return
+            progress_entry["processing_bytes"] = processed
+            progress_entry["chunks_prepared"] = len(staged)
+            progress_entry["processing_percent"] = (
+                round(min(100.0, processed * 100.0 / size), 1) if size else 0.0
+            )
+            progress_entry["_touched"] = time.monotonic()
 
         async def collect(done: set[asyncio.Task[dict[str, Any]]]) -> None:
             nonlocal uploaded
@@ -468,41 +503,35 @@ class StorageService:
             if progress_entry is not None:
                 progress_entry["discord_bytes"] = uploaded
                 progress_entry["chunks_done"] = len(results)
+                progress_entry["_touched"] = time.monotonic()
             if on_progress:
                 on_progress(uploaded, size)
             if first_error is not None:
                 raise first_error
 
-        # Total chunks in flight, sized as webhooks x chunks-per-webhook so
-        # every webhook slot is filled (each in-flight chunk holds chunk_bytes).
-        concurrency = self.settings.effective_upload_concurrency
+        tmp_root = self.settings.data_dir / "tmp"
+        tmp_root.mkdir(parents=True, exist_ok=True)
+        staging_dir = Path(
+            tempfile.mkdtemp(prefix="discdrive-upload-", dir=tmp_root)
+        )
+        cipher = self._get_cipher()
 
-        async def send(part: bytes) -> None:
-            nonlocal index
-            filename = chunk_filename(
-                clean, index, total_chunks if total_chunks is not None else 2
-            )
-            while len(pending) >= concurrency:
-                done, still_pending = await asyncio.wait(
-                    pending, return_when=asyncio.FIRST_COMPLETED
-                )
-                pending.clear()
-                pending.update(still_pending)
-                await collect(done)
-            webhook = self._pick_webhook()
+        async def stage(part: bytes) -> None:
+            nonlocal index, processed
             current_index = index
-            pending.add(
-                asyncio.create_task(
-                    self._dispatch_chunk(
-                        part,
-                        filename,
-                        total_chunks=total_chunks or 0,
-                        index=current_index,
-                        webhook=webhook,
-                    )
-                )
+            filename = cipher.chunk_filename(
+                file_id,
+                clean,
+                current_index,
+                total_chunks if total_chunks is not None else 2,
             )
+            encrypted = cipher.encrypt_chunk(file_id, current_index, part)
+            path = staging_dir / f"{current_index:08d}.chunk"
+            await asyncio.to_thread(path.write_bytes, encrypted)
+            staged.append((path, filename, current_index))
+            processed += len(part)
             index += 1
+            sync_processing()
 
         try:
             async for data in chunks:
@@ -522,10 +551,52 @@ class StorageService:
                 while len(buffer) >= chunk_size:
                     part = bytes(buffer[:chunk_size])
                     del buffer[:chunk_size]
-                    await send(part)
+                    await stage(part)
 
             if buffer:
-                await send(bytes(buffer))
+                await stage(bytes(buffer))
+
+            if size is not None and total != size:
+                raise BadRequest(
+                    f"The upload ended after {total} bytes but {size} bytes were declared"
+                )
+            if total <= 0:
+                raise BadRequest("Empty files are not supported")
+
+            if progress_entry is not None:
+                progress_entry["stage"] = "discord"
+                progress_entry["processing_bytes"] = total
+                progress_entry["processing_percent"] = 100.0
+                progress_entry["chunks_prepared"] = len(staged)
+                if not progress_entry["chunks_total"]:
+                    progress_entry["chunks_total"] = len(staged)
+                progress_entry["_touched"] = time.monotonic()
+
+            # Total chunks in flight, sized as webhooks x chunks-per-webhook
+            # so every webhook slot is filled. Chunks were fully split and
+            # encrypted above; this phase only streams them to Discord.
+            concurrency = self.settings.effective_upload_concurrency
+            for path, filename, current_index in staged:
+                while len(pending) >= concurrency:
+                    done, still_pending = await asyncio.wait(
+                        pending, return_when=asyncio.FIRST_COMPLETED
+                    )
+                    pending.clear()
+                    pending.update(still_pending)
+                    await collect(done)
+                encrypted = await asyncio.to_thread(path.read_bytes)
+                webhook = self._pick_webhook()
+                pending.add(
+                    asyncio.create_task(
+                        self._dispatch_chunk(
+                            encrypted,
+                            filename,
+                            total_chunks=total_chunks or len(staged),
+                            index=current_index,
+                            webhook=webhook,
+                        )
+                    )
+                )
 
             while pending:
                 done, pending = await asyncio.wait(
@@ -550,15 +621,8 @@ class StorageService:
                     upload_id or "", "error", str(getattr(exc, "message", exc))
                 )
             raise
-
-        if size is not None and total != size:
-            await self._discard_upload(file_id, results)
-            raise BadRequest(
-                f"The upload ended after {total} bytes but {size} bytes were declared"
-            )
-        if total <= 0:
-            await self._discard_upload(file_id, results)
-            raise BadRequest("Empty files are not supported")
+        finally:
+            await asyncio.to_thread(shutil.rmtree, staging_dir, True)
 
         results.sort(key=lambda chunk: chunk["idx"])
         try:
@@ -717,6 +781,9 @@ class StorageService:
                             f"Discord CDN returned HTTP {response.status_code} for a chunk"
                         )
 
+                    decryptor = self._get_cipher().decrypt_stream(
+                        str(chunk["file_id"]), int(chunk["idx"]), local_start
+                    )
                     skip = local_start if response.status_code == 200 else 0
                     remaining = local_end - local_start + 1
                     async for data in response.aiter_bytes():
@@ -732,7 +799,7 @@ class StorageService:
                             data = data[:remaining]
                         remaining -= len(data)
                         if data:
-                            yield data
+                            yield decryptor.update(data)
                     if remaining > 0:
                         raise DiscordError("Discord CDN returned fewer bytes than expected")
                     return

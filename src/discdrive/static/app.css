@@ -1208,14 +1208,52 @@ i {
   font-size: var(--type-body-small);
 }
 
-.upload-item progress {
+.upload-phases {
+  display: grid;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.upload-phase-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: var(--type-label-small);
+  color: var(--on-surface-variant);
+}
+
+.upload-phase-label {
+  flex: 0 0 auto;
+  font-weight: 500;
+  color: var(--on-surface);
+}
+
+.upload-phase[data-state="pending"] .upload-phase-label,
+.upload-phase[data-state="done"] .upload-phase-label {
+  color: var(--on-surface-variant);
+}
+
+.upload-phase-detail {
+  min-width: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.upload-phase progress {
   width: 100%;
   height: 4px;
-  margin-top: 8px;
+  margin-top: 4px;
   border-radius: 999px;
 }
 
-.upload-item.error .upload-status {
+.upload-item.error .upload-status,
+.upload-item.error .upload-phase[data-state="error"] .upload-phase-label,
+.upload-item.error .upload-phase[data-state="error"] .upload-phase-detail {
+  color: var(--error);
+}
+
+.upload-item.error .upload-phase[data-state="error"] progress {
   color: var(--error);
 }
 

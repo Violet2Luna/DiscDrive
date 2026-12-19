@@ -25,15 +25,17 @@ worker queue, no ORM and no frontend build step.
 ## How it works
 
 1. The UI (or CLI) sends a file to the FastAPI server.
-2. The server splits it into chunks (20 MB by default) and uploads each chunk
-   through one of your Discord webhooks. The browser-to-server transfer and the
-   server-to-Discord upload are separate phases: once the file reaches the
-   server, closing or reloading the tab does not stop it. The progress bar
-   reports bytes Discord has confirmed, and a reloaded page resumes it.
+2. The server splits it into chunks (20 MB by default), encrypts each chunk and
+   its attachment filename, and uploads them through your Discord webhooks. The
+   browser-to-server transfer, the split/encrypt step and the server-to-Discord
+   upload are separate phases: once the file reaches the server, closing or
+   reloading the tab does not stop it. The progress bars report each phase, and
+   a reloaded page resumes the server work.
 3. SQLite stores the virtual tree and a row per chunk with its channel, message
    and attachment URL.
-4. Downloads are streamed chunk by chunk from the Discord CDN. HTTP ranges are
-   mapped onto the relevant chunks, so video and audio seeking work.
+4. Downloads are streamed chunk by chunk from the Discord CDN and decrypted on
+   the fly. HTTP ranges are mapped onto the relevant chunks, so video and audio
+   seeking work.
 5. For video previews, FFmpeg (when installed) remuxes the file once into a
    cached HLS stream with one separate audio rendition per audio track and
    WebVTT subtitles for text subtitle tracks. Video.js in the browser switches
@@ -121,7 +123,7 @@ All settings are environment variables and can also be placed in `.env`.
 | `HOST` | `0.0.0.0` | Bind address used by `python -m discdrive` and `app.py`. |
 | `PORT` | `3000` | HTTP port. |
 | `LOG_LEVEL` | `info` | `critical`, `error`, `warning`, `info`, `debug` or `trace`. |
-| `DATA_DIR` | `./var` | SQLite database and temporary archive directory. |
+| `DATA_DIR` | `./var` | SQLite database, encryption key (`discdrive.key`) and temporary archive directory. |
 | `AUTH` | empty | Optional HTTP Basic auth as `user:password`. |
 | `DISCORD_CHUNK_MB` | `20` | Chunk size in MB (1–24). `20` is the safe default; larger values only work where the server allows a bigger upload. |
 | `DISCORD_UPLOADS_PER_WEBHOOK` | `2` | Chunks uploaded at the same time to each webhook (1–4). `2` measured 40–60% faster than `1`; higher values add RAM and rate-limit risk. |
@@ -287,6 +289,7 @@ src/discdrive/
   apiclient.py            HTTP client and path helpers for the CLI
   cli.py                  Rich CLI: up/down/ls/mkdir/mv/rm/search/stats
   config.py               environment settings
+  crypto.py               AES-256-CTR chunk and filename encryption
   db.py                   SQLite schema and queries
   discord.py              webhook uploads, bot refresh and deletion
   errors.py               exceptions mapped to HTTP status codes
@@ -300,9 +303,37 @@ src/discdrive/
 tests/                    unit and API tests
 ```
 
-Remote chunks are named `<name>.part001.<ext>` when a file needs more than one
-chunk. Archive entries use a `<folder>/<path>` layout and unique top-level names
+Archive entries use a `<folder>/<path>` layout and unique top-level names
 when two selected items share a name.
+
+## Encryption
+
+DiscDrive encrypts file bytes and Discord attachment names before uploading
+them to Discord:
+
+- **Chunks.** Each chunk is encrypted with AES-256-CTR. The counter range is
+  derived from the file's random ID and the chunk index, so chunks of the same
+  file never reuse a keystream. Ciphertext has exactly the same size as the
+  plaintext, and HTTP range requests decrypt only the requested byte window, so
+  seeking and streaming still work.
+- **Discord attachment names.** Uploaded filenames are encrypted URL-safe tokens
+  ending in `.bin` (or `.pNNN.bin` for multi-chunk files), not the original
+  filename.
+- **Key file.** On first startup DiscDrive creates `discdrive.key` next to the
+  SQLite database (`DATA_DIR`, `./var` by default). It holds a random 32-byte
+  key encoded as URL-safe base64 and is created with `0600` permissions. The
+  file is git-ignored. Back it up together with the database: losing
+  `discdrive.key` makes existing remote chunks unrecoverable, and there is no
+  key rotation or re-encryption command.
+- **What is and is not hidden.** Encryption happens on the server before the
+  Discord upload. Discord channels only see ciphertext chunks and opaque
+  attachment names, but files still travel from the browser/CLI to the server in
+  plaintext unless you use HTTPS, and SQLite metadata (file names, folders,
+  sizes, timestamps) is stored unencrypted. Older plaintext chunks uploaded by
+  versions before encryption was added are not supported.
+- **No authentication.** AES-CTR has no integrity tag: someone able to modify
+  Discord attachments could corrupt downloads, and DiscDrive does not verify
+  that decrypted bytes are intact.
 
 ## Limits and warnings
 
@@ -316,8 +347,11 @@ when two selected items share a name.
 - **Discord is not a backup target.** Discord can remove content, change rate
   limits, or terminate accounts. Keep another copy of anything important. Do not
   use DiscDrive to store illegal content or to evade Discord's terms.
-- **No encryption.** Files are uploaded as-is. Discord and anyone with access to
-  the channels can read them. There is no end-to-end encryption.
+- **Chunks are encrypted, not authenticated.** Chunks and Discord attachment
+  names are encrypted with AES-256-CTR using `discdrive.key`, which hides their
+  contents and names from the channels. The mode has no integrity tag, so
+  someone who can modify channel attachments could corrupt downloads. Losing
+  `discdrive.key` makes existing remote chunks unrecoverable.
 - **Webhook URLs are secrets.** Anyone with a webhook URL can post to that
   channel. Treat them like passwords and do not commit `.env`.
 - **The UI loads assets from CDNs.** Beercss, Material Symbols, Roboto and

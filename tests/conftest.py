@@ -58,6 +58,7 @@ class FakeDiscord:
         self.blobs: dict[str, bytes] = {}
         self.by_message: dict[str, str] = {}
         self.deleted: list[tuple[str, str]] = []
+        self.filenames: list[str] = []
         self.uploads = 0
         self.fail_uploads = False
         self.fail_from_index: int | None = None
@@ -100,6 +101,7 @@ class FakeDiscord:
             self._counter += 1
             message_id = f"m{self._counter}"
             url = f"https://cdn.test/{message_id}/{filename}"
+            self.filenames.append(filename)
             self.blobs[url] = data
             self.by_message[message_id] = url
             self.uploads += 1
