@@ -1,10 +1,17 @@
 from __future__ import annotations
 
+import asyncio
 import os
 import shutil
+import socket
 import subprocess
+import threading
+import time
+from contextlib import contextmanager
 
+import httpx
 import pytest
+import uvicorn
 from fastapi.testclient import TestClient
 
 from discdrive.errors import NotFound
@@ -49,6 +56,44 @@ def sample_video(tmp_path_factory) -> bytes:
     return output.read_bytes()
 
 
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+@contextmanager
+def _live_server(settings, fake: FakeDiscord):
+    """Run the real app on loopback so FFmpeg can read ranged downloads."""
+    app = create_app(settings)
+    app.state.discord = fake
+    app.state.storage.discord = fake
+    server = uvicorn.Server(
+        uvicorn.Config(
+            app,
+            host="127.0.0.1",
+            port=settings.port,
+            log_level="error",
+            access_log=False,
+        )
+    )
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 10
+    try:
+        while not server.started:
+            if not thread.is_alive() or time.monotonic() > deadline:
+                raise RuntimeError("test server did not start")
+            time.sleep(0.02)
+        with httpx.Client(
+            base_url=f"http://127.0.0.1:{settings.port}", timeout=30.0
+        ) as client:
+            yield app, client
+    finally:
+        server.should_exit = True
+        thread.join(timeout=10)
+
+
 def _upload(client, name, data, mime):
     upload = client.post(
         "/api/upload",
@@ -59,13 +104,12 @@ def _upload(client, name, data, mime):
     return upload.json()["node"]["id"]
 
 
-def test_media_preview_extracts_audio_and_subtitle_tracks(tmp_path, sample_video):
-    settings = make_settings(tmp_path)
-    app = create_app(settings)
-    with TestClient(app) as client:
-        fake = FakeDiscord()
-        app.state.discord = fake
-        app.state.storage.discord = fake
+def test_media_preview_generates_hls_playlists_and_segments_on_demand(
+    tmp_path, sample_video
+):
+    settings = make_settings(tmp_path, port=_free_port())
+    fake = FakeDiscord()
+    with _live_server(settings, fake) as (app, client):
         node_id = _upload(client, "movie.mkv", sample_video, "video/x-matroska")
 
         missing = client.get(f"/api/files/{node_id}/media/master.m3u8")
@@ -80,6 +124,7 @@ def test_media_preview_extracts_audio_and_subtitle_tracks(tmp_path, sample_video
         data = info.json()
         assert data["mode"] == "hls"
         assert data["width"] == 160 and data["height"] == 120
+        assert data["duration"] == pytest.approx(2.0, abs=0.2)
         assert [track["label"] for track in data["audio_tracks"]] == [
             "English",
             "Spanish",
@@ -107,13 +152,13 @@ def test_media_preview_extracts_audio_and_subtitle_tracks(tmp_path, sample_video
             assert response.headers["content-type"].startswith(
                 "application/vnd.apple.mpegurl"
             )
-            assert "#EXT-X-MAP:URI=\"init.mp4\"" in response.text
+            assert "#EXT-X-TARGETDURATION:4" in response.text
             assert "#EXT-X-ENDLIST" in response.text
+            assert "seg_00000.ts" in response.text
+            assert "init.mp4" not in response.text
 
-        init = client.get(base + "video/init.mp4")
-        assert init.status_code == 200
-        assert init.headers["content-type"].startswith("video/mp4")
-        assert init.content
+        # The old fMP4 init segment is gone; segments are generated as MPEG-TS.
+        assert client.get(base + "video/init.mp4").status_code == 404
 
         video_playlist = client.get(base + "video/index.m3u8").text
         segment_name = next(
@@ -123,12 +168,17 @@ def test_media_preview_extracts_audio_and_subtitle_tracks(tmp_path, sample_video
         )
         segment = client.get(base + "video/" + segment_name)
         assert segment.status_code == 200
-        assert segment.headers["content-type"] in {
-            "video/iso.segment",
-            "video/mp4",
-            "application/octet-stream",
-        }
+        assert segment.headers["content-type"].startswith("video/mp2t")
         assert segment.content
+        assert segment.content[0] == 0x47
+
+        audio_segment = client.get(base + "audio0/seg_00000.ts")
+        assert audio_segment.status_code == 200
+        assert audio_segment.headers["content-type"].startswith("video/mp2t")
+        assert audio_segment.content
+        assert audio_segment.content[0] == 0x47
+
+        assert client.get(base + "video/seg_00001.ts").status_code == 404
 
         subtitle = client.get(data["subtitles"][0]["url"])
         assert subtitle.status_code == 200
@@ -136,9 +186,13 @@ def test_media_preview_extracts_audio_and_subtitle_tracks(tmp_path, sample_video
         assert "WEBVTT" in subtitle.text
         assert "Hello DiscDrive" in subtitle.text
 
-        # The source download is deleted after remuxing and the cache is reused.
         cache = settings.data_dir / "media-cache" / node_id
+        assert (cache / "meta.json").is_file()
+        assert (cache / "video" / "seg_00000.ts").is_file()
+        assert (cache / "audio0" / "seg_00000.ts").is_file()
         assert not list(cache.glob("source*"))
+        assert not list(cache.rglob("*.tmp"))
+
         again = client.get(f"/api/files/{node_id}/media")
         assert again.json() == data
 
@@ -147,20 +201,16 @@ def test_media_preview_extracts_audio_and_subtitle_tracks(tmp_path, sample_video
         assert client.get(base + "video/../meta.json").status_code == 404
         media = app.state.media
         with pytest.raises(NotFound):
-            media.asset(node_id, "../meta.json")
+            asyncio.run(media.asset(node_id, "../meta.json"))
         deleted = client.delete(f"/api/nodes/{node_id}")
         assert deleted.status_code == 200
         assert client.get(f"/api/files/{node_id}/media").status_code == 404
 
 
 def test_media_preview_falls_back_to_direct(tmp_path, sample_video):
-    settings = make_settings(tmp_path)
-    app = create_app(settings)
-    with TestClient(app) as client:
-        fake = FakeDiscord()
-        app.state.discord = fake
-        app.state.storage.discord = fake
-
+    settings = make_settings(tmp_path, port=_free_port())
+    fake = FakeDiscord()
+    with _live_server(settings, fake) as (_app, client):
         text_id = _upload(client, "notes.txt", b"hello", "text/plain")
         assert client.get(f"/api/files/{text_id}/media").json() == {"mode": "direct"}
 
