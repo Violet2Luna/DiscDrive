@@ -29,8 +29,9 @@ worker queue, no ORM and no frontend build step.
    its attachment filename, and uploads them through your Discord webhooks. The
    browser-to-server transfer, the split/encrypt step and the server-to-Discord
    upload are separate phases: once the file reaches the server, closing or
-   reloading the tab does not stop it. The progress bars report each phase, and
-   a reloaded page resumes the server work.
+   reloading the tab does not stop it. A single progress bar tracks those three
+   phases with a 1/3, 2/3, 3/3 counter, resetting for each one, and a reloaded
+   page resumes the server work.
 3. SQLite stores the virtual tree and a row per chunk with its channel, message
    and attachment URL.
 4. Downloads are streamed chunk by chunk from the Discord CDN and decrypted on

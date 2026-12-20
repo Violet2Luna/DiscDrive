@@ -30,8 +30,9 @@ de trabajadores, sin ORM y sin paso de compilación del frontend.
    y el nombre de su adjunto, y los sube mediante tus webhooks de Discord. El
    envío navegador→servidor, el troceado y cifrado, y la subida servidor→Discord
    son fases distintas: una vez que el archivo llega al servidor, cerrar o
-   recargar la pestaña no detiene el trabajo. Las barras de progreso muestran
-   cada fase y, al recargar, se retoma el trabajo del servidor.
+   recargar la pestaña no detiene el trabajo. Una sola barra de progreso muestra
+   esas tres fases con un contador 1/3, 2/3, 3/3, se reinicia en cada una y, al
+   recargar, se retoma el trabajo del servidor.
 3. SQLite guarda el árbol virtual y una fila por fragmento con su canal, mensaje
    y URL del adjunto.
 4. Las descargas se transmiten fragmento a fragmento desde la CDN de Discord y

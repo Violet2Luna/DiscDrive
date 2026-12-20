@@ -280,6 +280,26 @@ def test_basic_auth_and_security_headers(tmp_path):
         assert wrong.status_code == 401
 
 
+def test_upload_ui_uses_one_progress_bar_with_step_counter(tmp_path):
+    settings = make_settings(tmp_path)
+    app = create_app(settings)
+    with TestClient(app) as client:
+        js = client.get("/static/app.js").text
+        css = client.get("/static/app.css").text
+
+    assert "upload-phase-step" in js
+    assert "upload-phase-name" in js
+    assert "upload-phases" not in js
+    assert ".upload-phases" not in css
+    for label in (
+        "Sending to server",
+        "Split & encrypt",
+        "Uploading to Discord",
+        "Upload complete",
+    ):
+        assert label in js
+
+
 def test_upload_requires_webhooks(tmp_path):
     settings = make_settings(tmp_path, webhooks=())
     app = create_app(settings)

@@ -800,17 +800,24 @@ function scheduleUploadsRender() {
   });
 }
 
-function uploadPhase(entry) {
-  if (entry.status === "done") return "done";
-  if (!entry.sentToServer) return "send";
+const UPLOAD_STEPS = [
+  { key: "send", label: "Sending to server" },
+  { key: "process", label: "Split & encrypt" },
+  { key: "discord", label: "Uploading to Discord" },
+];
+
+function uploadStepIndex(entry) {
+  if (entry.status === "done") return 2;
+  if (entry.status === "skipped") return 0;
+  if (!entry.sentToServer) return 0;
   if (
     entry.serverStage === "discord" ||
     entry.serverStage === "done" ||
     entry.discordStarted
   ) {
-    return "discord";
+    return 2;
   }
-  return "processing";
+  return 1;
 }
 
 function uploadChunkTotal(entry, fallback = 0) {
@@ -823,125 +830,89 @@ function uploadChunkTotal(entry, fallback = 0) {
 
 function uploadStatusText(entry) {
   if (entry.status === "queued") return "Queued";
-  if (entry.status === "uploading") {
-    const phase = uploadPhase(entry);
-    if (phase === "send") {
-      const sendTotal = entry.uploadTotal || entry.size;
-      const percent = sendTotal
-        ? Math.min(100, Math.round((entry.loaded / sendTotal) * 100))
-        : 0;
-      return `Sending to server ${percent}%`;
-    }
-    if (phase === "processing") {
-      if (entry.processingPercent != null) {
-        return `Processing ${Math.round(entry.processingPercent)}%`;
-      }
-      return "Processing…";
-    }
-    if (entry.serverPercent != null) {
-      return `${Math.round(entry.serverPercent)}% on Discord`;
-    }
-    return "Uploading to Discord…";
-  }
+  if (entry.status === "uploading") return "Uploading";
   if (entry.status === "done") return "Done";
   if (entry.status === "skipped") return "Skipped";
   return "Failed";
 }
 
-function uploadPhases(entry) {
-  const phase = uploadPhase(entry);
+function uploadProgress(entry) {
+  const index = uploadStepIndex(entry);
+  const step = UPLOAD_STEPS[index];
   const done = entry.status === "done";
   const failed = entry.status === "error" || entry.status === "skipped";
-  const sendDone = done || phase === "processing" || phase === "discord";
-  const phases = [];
+  const view = {
+    key: step.key,
+    step: index + 1,
+    total: UPLOAD_STEPS.length,
+    label: done ? "Upload complete" : step.label,
+    detail: "",
+    value: null,
+    state: "active",
+  };
 
-  const sendTotal = entry.uploadTotal || entry.size;
-  let sendValue = 0;
-  let sendIndeterminate = false;
-  if (sendDone) {
-    sendValue = 100;
-  } else if (entry.status === "uploading") {
-    if (sendTotal && entry.loaded > 0) {
-      sendValue = Math.min(100, (entry.loaded / sendTotal) * 100);
-    } else if (!sendTotal) {
-      sendIndeterminate = true;
+  if (step.key === "send") {
+    const sendTotal = entry.uploadTotal || entry.size;
+    let value = 0;
+    let indeterminate = false;
+    if (entry.status === "uploading") {
+      if (sendTotal && entry.loaded > 0) {
+        value = Math.min(100, (entry.loaded / sendTotal) * 100);
+      } else if (!sendTotal) {
+        indeterminate = true;
+      }
     }
-  }
-  let sendDetail = `${Math.round(sendValue)}%`;
-  if (entry.status === "queued") sendDetail = "Waiting…";
-  else if (sendIndeterminate) sendDetail = "Sending…";
-  phases.push({
-    key: "send",
-    label: "Sending to server",
-    detail: sendDetail,
-    value: sendIndeterminate ? null : sendValue,
-    state: sendDone
-      ? "done"
-      : failed && phase === "send"
+    let detail = `${Math.round(value)}%`;
+    if (entry.status === "queued") detail = "Waiting…";
+    else if (failed && entry.error) detail = entry.error;
+    else if (indeterminate) detail = "Sending…";
+    return {
+      ...view,
+      detail,
+      value: indeterminate ? null : value,
+      state: failed
         ? "error"
         : entry.status === "queued"
           ? "pending"
           : "active",
-  });
-
-  if (entry.status === "skipped") return phases;
-
-  const processingVisible =
-    entry.sentToServer ||
-    done ||
-    phase === "processing" ||
-    phase === "discord";
-  if (!processingVisible) return phases;
-
-  const processingDone = done || phase === "discord";
-  const chunkTotal = uploadChunkTotal(entry, entry.processingChunks || 0);
-  const prepared = Math.min(entry.processingChunks || 0, chunkTotal);
-  let processingValue = null;
-  if (processingDone) processingValue = 100;
-  else if (entry.processingPercent != null) {
-    processingValue = Math.max(0, Math.min(100, entry.processingPercent));
+    };
   }
 
-  let processingDetail;
-  if (processingDone) {
-    const count = chunkTotal || entry.processingChunks || 0;
-    processingDetail =
-      count > 0
-        ? `${count} chunk${count === 1 ? "" : "s"} · 100%`
-        : "100%";
-  } else {
+  if (step.key === "process") {
+    const chunkTotal = uploadChunkTotal(entry, entry.processingChunks || 0);
+    const prepared = Math.min(entry.processingChunks || 0, chunkTotal);
+    let value = null;
+    if (entry.processingPercent != null) {
+      value = Math.max(0, Math.min(100, entry.processingPercent));
+    }
     const parts = [
-      processingValue != null
-        ? `${Math.round(processingValue)}%`
-        : "Preparing…",
+      value != null ? `${Math.round(value)}%` : "Preparing…",
     ];
     if (chunkTotal > 0) parts.push(`chunk ${prepared}/${chunkTotal}`);
     else if (entry.processingChunks) {
-      parts.push(`${entry.processingChunks} chunk${entry.processingChunks === 1 ? "" : "s"}`);
+      parts.push(
+        `${entry.processingChunks} chunk${entry.processingChunks === 1 ? "" : "s"}`,
+      );
     }
     if (entry.processingBytes != null && entry.size) {
       parts.push(`${formatBytes(entry.processingBytes)} / ${formatBytes(entry.size)}`);
     }
-    processingDetail = parts.join(" · ");
+    return {
+      ...view,
+      detail: parts.join(" · "),
+      value,
+      state: failed ? "error" : "active",
+    };
   }
-  phases.push({
-    key: "process",
-    label: "Split & encrypt",
-    detail: processingDetail,
-    value: processingValue,
-    state: processingDone ? "done" : failed ? "error" : "active",
-  });
 
-  if (!done && phase !== "discord") return phases;
-
-  let discordValue = null;
-  if (done) discordValue = 100;
+  let value = null;
+  if (done) value = 100;
   else if (entry.serverPercent != null) {
-    discordValue = Math.max(0, Math.min(100, entry.serverPercent));
+    value = Math.max(0, Math.min(100, entry.serverPercent));
   }
-  let discordDetail;
+  let detail;
   if (done) {
-    discordDetail = "100%";
+    detail = "100%";
   } else if (entry.serverPercent != null) {
     const parts = [`${Math.round(entry.serverPercent)}%`];
     if (entry.serverBytes != null && entry.size) {
@@ -955,18 +926,16 @@ function uploadPhases(entry) {
         `${formatBytes(entry.serverRate)}/s · ETA ${formatDuration(entry.serverEta)}`,
       );
     }
-    discordDetail = parts.join(" · ");
+    detail = parts.join(" · ");
   } else {
-    discordDetail = "Waiting for Discord…";
+    detail = "Waiting for Discord…";
   }
-  phases.push({
-    key: "discord",
-    label: "Uploading to Discord",
-    detail: discordDetail,
-    value: discordValue,
+  return {
+    ...view,
+    detail,
+    value,
     state: done ? "done" : failed ? "error" : "active",
-  });
-  return phases;
+  };
 }
 
 function updateFabState() {
@@ -1000,23 +969,29 @@ function renderUploads() {
     row.appendChild(make("span", "upload-status", uploadStatusText(entry)));
     item.appendChild(row);
 
-    const phases = make("div", "upload-phases");
-    for (const phase of uploadPhases(entry)) {
-      const block = make("div", "upload-phase");
-      block.dataset.phase = phase.key;
-      block.dataset.state = phase.state;
-      const head = make("div", "upload-phase-head");
-      head.appendChild(make("span", "upload-phase-label", phase.label));
-      head.appendChild(make("span", "upload-phase-detail", phase.detail));
-      block.appendChild(head);
-      const progress = document.createElement("progress");
-      progress.max = 100;
-      if (phase.value == null) progress.removeAttribute("value");
-      else progress.value = Math.max(0, Math.min(100, phase.value));
-      block.appendChild(progress);
-      phases.appendChild(block);
-    }
-    item.appendChild(phases);
+    const view = uploadProgress(entry);
+    const block = make("div", "upload-phase");
+    block.dataset.phase = view.key;
+    block.dataset.state = view.state;
+    const head = make("div", "upload-phase-head");
+    const label = make("span", "upload-phase-label");
+    label.appendChild(
+      make("span", "upload-phase-step", `${view.step}/${view.total}`),
+    );
+    label.appendChild(make("span", "upload-phase-name", view.label));
+    head.appendChild(label);
+    head.appendChild(make("span", "upload-phase-detail", view.detail));
+    block.appendChild(head);
+    const progress = document.createElement("progress");
+    progress.max = 100;
+    if (view.value == null) progress.removeAttribute("value");
+    else progress.value = Math.max(0, Math.min(100, view.value));
+    progress.setAttribute(
+      "aria-label",
+      `${view.label}, step ${view.step} of ${view.total}`,
+    );
+    block.appendChild(progress);
+    item.appendChild(block);
     dom.uploadList.appendChild(item);
   }
 

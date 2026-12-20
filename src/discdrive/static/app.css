@@ -1208,9 +1208,7 @@ i {
   font-size: var(--type-body-small);
 }
 
-.upload-phases {
-  display: grid;
-  gap: 10px;
+.upload-phase {
   margin-top: 8px;
 }
 
@@ -1224,9 +1222,23 @@ i {
 }
 
 .upload-phase-label {
+  display: inline-flex;
   flex: 0 0 auto;
-  font-weight: 500;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
   color: var(--on-surface);
+}
+
+.upload-phase-step {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--on-surface-variant);
+}
+
+.upload-phase-name {
+  font-weight: 500;
+  white-space: nowrap;
 }
 
 .upload-phase[data-state="pending"] .upload-phase-label,
@@ -1249,6 +1261,7 @@ i {
 
 .upload-item.error .upload-status,
 .upload-item.error .upload-phase[data-state="error"] .upload-phase-label,
+.upload-item.error .upload-phase[data-state="error"] .upload-phase-step,
 .upload-item.error .upload-phase[data-state="error"] .upload-phase-detail {
   color: var(--error);
 }
