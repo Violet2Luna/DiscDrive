@@ -15,7 +15,7 @@ Discord como adjuntos divididos en fragmentos (chunks).
 | **Archivos** | Subir, descargar, renombrar, mover y eliminar archivos y carpetas. Árbol virtual de carpetas y operaciones recursivas. |
 | **Navegación** | Vistas de cuadrícula y lista, migas de pan, orden por nombre, fecha, tamaño o tipo. Adaptable a teléfonos, tabletas y escritorio. |
 | **Búsqueda** | Búsqueda en todo el drive desde el servidor, mostrando la ruta de cada resultado. |
-| **Vista previa** | Imágenes (JPEG XL con conversión automática a JPG cuando el navegador no lo admite), vídeo con cambio de pista de audio y subtítulos (Video.js 10 y remux HLS con FFmpeg en el servidor, con reproducción directa como alternativa), audio, PDF, texto/código y contenido de archivos ZIP/7z. Peticiones HTTP por rangos para avanzar en vídeos y audio. |
+| **Vista previa** | Imágenes (JPEG XL con conversión automática a JPG cuando el navegador no lo admite), vídeo con cambio de pista de audio y subtítulos (Video.js 10 y remux HLS con FFmpeg en el servidor, con reproducción directa como alternativa), audio, PDF y texto/código. Peticiones HTTP por rangos para avanzar en vídeos y audio. |
 | **Organización** | Selección múltiple, arrastrar y soltar para mover entre carpetas, y arrastrar archivos del escritorio para subirlos. |
 | **Gestión** | Estadísticas de almacenamiento, uso por canal, cuota blanda, progreso de subida y descarga ZIP de carpetas o selecciones. |
 | **Tema** | Tema Material claro/oscuro; sigue la preferencia del dispositivo salvo que se cambie a mano. |
@@ -276,7 +276,6 @@ La interfaz usa la misma API JSON documentada en `/api/docs`:
 | `GET` | `/api/files/{id}/preview` | Los mismos bytes con disposición `inline`; añade `?format=jpg` para convertir JPEG XL a JPG. |
 | `GET` | `/api/files/{id}/media` | Prepara una vista previa de vídeo y devuelve la URL del manifiesto y las pistas de audio y subtítulos. |
 | `GET` | `/api/files/{id}/media/{path}` | Sirve las listas HLS, los segmentos y los subtítulos WebVTT generados. |
-| `GET` | `/api/files/{id}/archive` | Lista las entradas de un archivo ZIP o 7z (hasta 1000 entradas). |
 | `GET` | `/api/search?q=...` | Busca por nombre. |
 | `GET` | `/api/stats` | Estadísticas del drive y de cada canal. |
 | `GET` | `/api/archive?ids=a,b` | ZIP de archivos y carpetas. |
@@ -302,7 +301,7 @@ src/discdrive/
   main.py                 aplicación FastAPI, archivos estáticos y errores
   media.py                preparación HLS/WebVTT con FFmpeg y caché de vistas previas
   middleware.py           autenticación Basic y cabeceras de seguridad
-  previews.py             listado de archivos comprimidos y conversión de JPEG XL
+  previews.py             conversión de JPEG XL
   storage.py              árbol, fragmentos, streaming y archivos ZIP
   utils.py                nombres, tipos MIME, rangos y formato
   static/                 HTML, tema, CSS y frontend en módulos ES

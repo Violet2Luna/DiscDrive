@@ -1651,7 +1651,6 @@ const TEXT_EXTENSIONS = new Set([
   "srt", "vtt", "ass", "ssa", "sub",
 ]);
 
-const ARCHIVE_PREVIEW_EXTENSIONS = new Set(["zip", "7z"]);
 const JXL_PROBE =
   "data:image/jxl;base64,/woIkAEBYAALVPISxmZ7YZCQcMQYFx7fnODIskFFJQk=";
 
@@ -1666,10 +1665,6 @@ function canPreviewText(item) {
     return true;
   }
   return TEXT_EXTENSIONS.has(fileExtension(item.name));
-}
-
-function canPreviewArchive(item) {
-  return ARCHIVE_PREVIEW_EXTENSIONS.has(fileExtension(item.name));
 }
 
 function isJxlItem(item) {
@@ -1719,67 +1714,6 @@ function showPreviewError(message) {
   dom.previewBody.replaceChildren(fallback);
 }
 
-function typeForArchiveEntry(entry) {
-  return itemType({
-    kind: entry.is_dir ? "folder" : "file",
-    name: entry.name.replace(/\/+$/, ""),
-    mime: "",
-  });
-}
-
-function renderArchivePreview(data) {
-  const wrap = make("section", "archive-preview");
-  wrap.setAttribute("aria-label", "Archive contents");
-
-  const summary = make("div", "archive-summary");
-  summary.appendChild(iconEl("folder_zip"));
-  const summaryText = make("div", "archive-summary-text");
-  const label = data.format === "7z" ? "7Z archive" : "ZIP archive";
-  summaryText.appendChild(make("strong", "", label));
-  const count = `${data.total_entries} item${data.total_entries === 1 ? "" : "s"}`;
-  summaryText.appendChild(
-    make("span", "", `${count} · ${formatBytes(data.total_size)} uncompressed`),
-  );
-  summary.appendChild(summaryText);
-  wrap.appendChild(summary);
-
-  if (!data.entries || data.entries.length === 0) {
-    wrap.appendChild(make("p", "archive-note", "This archive is empty."));
-  } else {
-    const list = make("ul", "archive-list");
-    for (const entry of data.entries) {
-      const type = typeForArchiveEntry(entry);
-      const row = make("li", "archive-row");
-      const badge = make("span", `archive-icon file-icon type-${type}`);
-      badge.appendChild(iconEl(ICONS[type] || ICONS.file));
-      row.appendChild(badge);
-      const name = make("span", "archive-name", entry.name);
-      name.title = entry.name;
-      row.appendChild(name);
-      row.appendChild(
-        make(
-          "span",
-          "archive-size",
-          entry.is_dir ? "Folder" : formatBytes(entry.size),
-        ),
-      );
-      list.appendChild(row);
-    }
-    wrap.appendChild(list);
-  }
-
-  if (data.truncated) {
-    wrap.appendChild(
-      make(
-        "p",
-        "archive-note",
-        `Showing the first ${data.entries.length} of ${data.total_entries} entries.`,
-      ),
-    );
-  }
-  dom.previewBody.replaceChildren(wrap);
-}
-
 function loadImagePreview(item, source, token) {
   if (!isJxlItem(item)) {
     const image = document.createElement("img");
@@ -1819,18 +1753,6 @@ function loadImagePreview(item, source, token) {
     }
     dom.previewBody.replaceChildren(wrap);
   });
-}
-
-async function loadArchivePreview(item, token) {
-  setPreviewLoading("Reading archive…");
-  try {
-    const data = await api(`/api/files/${encodeURIComponent(item.id)}/archive`);
-    if (token !== previewToken) return;
-    renderArchivePreview(data);
-  } catch (error) {
-    if (token !== previewToken) return;
-    showPreviewError(`Could not read archive: ${error.message}`);
-  }
 }
 
 async function loadTextPreview(item, token) {
@@ -2047,8 +1969,6 @@ function openPreview(item) {
     frame.src = source;
     frame.title = item.name;
     dom.previewBody.appendChild(frame);
-  } else if (canPreviewArchive(item)) {
-    loadArchivePreview(item, token);
   } else if (canPreviewText(item)) {
     loadTextPreview(item, token);
   } else {

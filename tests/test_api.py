@@ -97,62 +97,6 @@ def _upload(client, fake, name, data, mime, parent_id="root"):
     return upload.json()["node"]["id"]
 
 
-def test_archive_preview_lists_zip_and_7z(tmp_path):
-    import py7zr
-
-    settings = make_settings(tmp_path)
-    app = create_app(settings)
-    with TestClient(app) as client:
-        fake = FakeDiscord()
-        app.state.discord = fake
-        app.state.storage.discord = fake
-
-        bundle = io.BytesIO()
-        with zipfile.ZipFile(bundle, "w") as archive:
-            archive.writestr("docs/a.txt", "hello")
-            archive.writestr("empty/", "")
-        zip_id = _upload(client, fake, "bundle.zip", bundle.getvalue(), "application/zip")
-
-        response = client.get(f"/api/files/{zip_id}/archive")
-        assert response.status_code == 200
-        data = response.json()
-        assert data["format"] == "zip"
-        assert data["total_entries"] == 2
-        assert data["total_size"] == 5
-        assert data["truncated"] is False
-        assert {entry["name"] for entry in data["entries"]} == {"docs/a.txt", "empty/"}
-
-        seven = io.BytesIO()
-        with py7zr.SevenZipFile(seven, "w") as archive:
-            archive.writestr(b"bye", "nested/b.txt")
-        seven_id = _upload(
-            client,
-            fake,
-            "bundle.7z",
-            seven.getvalue(),
-            "application/x-7z-compressed",
-        )
-
-        response = client.get(f"/api/files/{seven_id}/archive")
-        assert response.status_code == 200
-        data = response.json()
-        assert data["format"] == "7z"
-        assert data["total_entries"] == 1
-        assert data["entries"][0]["name"] == "nested/b.txt"
-        assert data["entries"][0]["size"] == 3
-
-        text_id = _upload(client, fake, "notes.txt", b"hello", "text/plain")
-        assert client.get(f"/api/files/{text_id}/archive").status_code == 400
-
-        corrupt_id = _upload(client, fake, "broken.zip", b"not a zip", "application/zip")
-        assert client.get(f"/api/files/{corrupt_id}/archive").status_code == 400
-
-        folder = client.post("/api/folders", json={"name": "nested", "parent_id": "root"})
-        assert folder.status_code == 201
-        folder_id = folder.json()["node"]["id"]
-        assert client.get(f"/api/files/{folder_id}/archive").status_code == 404
-
-
 def test_jxl_preview_conversion_to_jpg(tmp_path):
     # A 2x2 JPEG XL image; tiny enough to embed and decode without a codec CLI.
     jxl = base64.b64decode("/woIkAEBYAALVPISxmZ7YZCQcMQYFx7fnODIskFFJQk=")

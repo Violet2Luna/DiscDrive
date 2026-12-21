@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
-import tempfile
 from collections.abc import AsyncIterator
 from pathlib import Path
 
@@ -18,11 +16,7 @@ from discdrive.config import VERSION, Settings
 from discdrive.db import ROOT_ID
 from discdrive.errors import BadRequest, NotFound
 from discdrive.media import MediaService
-from discdrive.previews import (
-    archive_format,
-    convert_jxl_to_jpeg,
-    list_archive,
-)
+from discdrive.previews import convert_jxl_to_jpeg
 from discdrive.storage import StorageService
 from discdrive.utils import content_disposition
 
@@ -333,40 +327,6 @@ async def media_asset(
         media_type=media_type,
         headers={"Cache-Control": cache_control},
     )
-
-
-@router.get(
-    "/files/{node_id}/archive",
-    summary="List the contents of a ZIP or 7z archive",
-)
-async def archive_preview(
-    node_id: str,
-    storage: StorageService = Depends(get_storage),
-    settings: Settings = Depends(get_settings),
-) -> dict[str, object]:
-    node = await storage.get_node(node_id)
-    if node["kind"] != "file":
-        raise NotFound("File not found")
-    kind = archive_format(str(node["name"]))
-    if kind is None:
-        raise BadRequest("Only ZIP and 7z archives can be previewed")
-
-    temp_dir = settings.data_dir / "tmp"
-    temp_dir.mkdir(parents=True, exist_ok=True)
-    descriptor, raw_path = tempfile.mkstemp(
-        prefix="discdrive-preview-",
-        suffix=f".{kind}",
-        dir=temp_dir,
-    )
-    os.close(descriptor)
-    path = Path(raw_path)
-    try:
-        await storage.download_to_file(node_id, path)
-        return await asyncio.to_thread(
-            list_archive, path, str(node["name"])
-        )
-    finally:
-        path.unlink(missing_ok=True)
 
 
 @router.get("/search", summary="Search items by name")

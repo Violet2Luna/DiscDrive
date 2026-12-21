@@ -14,7 +14,7 @@ SQLite; the bytes live in Discord channels as chunked attachments.
 | **Files** | Upload, download, rename, move and delete files and folders. Virtual folder tree, recursive operations. |
 | **Browse** | Grid and list views, breadcrumbs, sorting by name, date, size or type. Responsive on phones, tablets and desktops. |
 | **Find** | Server-side search across the whole drive, with the parent path shown for each result. |
-| **Review** | In-browser previews for images (JPEG XL with an automatic JPG fallback), video with audio-track and subtitle switching (Video.js 10 + server-side FFmpeg remuxing, with direct playback fallback), audio, PDF, text/code and the contents of ZIP/7z archives. HTTP range requests for media seeking. |
+| **Review** | In-browser previews for images (JPEG XL with an automatic JPG fallback), video with audio-track and subtitle switching (Video.js 10 + server-side FFmpeg remuxing, with direct playback fallback), audio, PDF and text/code. HTTP range requests for media seeking. |
 | **Organise** | Multi-select, drag and drop to move items between folders, drag files from the desktop to upload. |
 | **Manage** | Storage statistics, per-channel usage, soft quota, upload progress and ZIP downloads of folders or selections. |
 | **Theme** | Material light/dark theme, following the device preference unless overridden. |
@@ -275,7 +275,6 @@ The UI uses the same JSON API that is documented at `/api/docs`:
 | `GET` | `/api/files/{id}/preview` | Same bytes, `inline` disposition; add `?format=jpg` for a JPEG XL-to-JPG conversion. |
 | `GET` | `/api/files/{id}/media` | Prepare a video preview and return the manifest URL plus audio and subtitle tracks. |
 | `GET` | `/api/files/{id}/media/{path}` | Serve generated HLS playlists, segments and WebVTT subtitle files. |
-| `GET` | `/api/files/{id}/archive` | List entries of a ZIP or 7z archive (up to 1000 entries). |
 | `GET` | `/api/search?q=...` | Search by name. |
 | `GET` | `/api/stats` | Drive and per-channel statistics. |
 | `GET` | `/api/archive?ids=a,b` | ZIP of files and folders. |
@@ -301,7 +300,7 @@ src/discdrive/
   main.py                 FastAPI app, static files and error handlers
   media.py                FFmpeg HLS/WebVTT preparation and preview cache
   middleware.py           Basic auth and security headers
-  previews.py             archive listings and JPEG XL conversion
+  previews.py             JPEG XL conversion
   storage.py              tree logic, chunking, streaming and ZIP archives
   utils.py                names, MIME types, ranges and formatting
   static/                 HTML shell, theme, CSS and ES-module frontend
