@@ -133,10 +133,7 @@
 DiscDrive es pequeño a propósito: un proceso FastAPI, un archivo SQLite, sin cola
 de trabajadores, sin ORM y sin paso de compilación del frontend.
 
-## <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/sections/stack-dark.svg">
-  <img src="assets/readme/sections/stack-light.svg" height="28" align="top" alt="">
-</picture> Tecnologías
+## <picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/sections/stack-dark.svg"><img src="assets/readme/sections/stack-light.svg" height="28" align="top" alt=""></picture> Tecnologías
 
 - Python 3.11+ con FastAPI y Uvicorn
 - SQLite mediante `aiosqlite` (modo WAL), sin migraciones
@@ -161,7 +158,7 @@ de trabajadores, sin ORM y sin paso de compilación del frontend.
 - Opcional: FFmpeg y ffprobe en el servidor para las vistas previas HLS (incluidos en la imagen Docker)
 - No hace falta una base de datos externa; SQLite y la clave de cifrado se crean en `DATA_DIR`
 
-## Instalación
+## <picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/sections/quick-start-dark.svg"><img src="assets/readme/sections/quick-start-light.svg" height="28" align="top" alt=""></picture> Instalación
 
 ```bash
 git clone https://github.com/Violet2Luna/DiscDrive.git
@@ -188,7 +185,7 @@ uv run ruff check src tests app.py
 uv run pytest
 ```
 
-### Docker
+### <picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/sections/docker-dark.svg"><img src="assets/readme/sections/docker-light.svg" height="22" align="top" alt=""></picture> Docker
 
 ```bash
 cp .env.example .env
@@ -207,7 +204,7 @@ docker build -t discdrive .
 docker run --rm -p 3000:3000 --env-file .env -v discdrive-data:/data discdrive
 ```
 
-### systemd
+### <picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/sections/systemd-dark.svg"><img src="assets/readme/sections/systemd-light.svg" height="22" align="top" alt=""></picture> systemd
 
 Se incluye una unidad en [`discdrive.service`](discdrive.service). Asume que la
 aplicación vive en `/opt/discdrive`, se ejecuta como el usuario `discdrive` y
@@ -234,7 +231,7 @@ servicio fuera de una red de confianza.
 
 ## Uso
 
-### Línea de comandos
+### <picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/sections/cli-dark.svg"><img src="assets/readme/sections/cli-light.svg" height="22" align="top" alt=""></picture> Línea de comandos
 
 El script `ddrive` (y `python app.py`) habla con un servidor DiscDrive en
 ejecución a través de su API HTTP. Así puede apuntar a una instancia local o
@@ -298,7 +295,7 @@ por defecto.
 Los mismos comandos funcionan a través del archivo de entrada, por ejemplo
 `python app.py up ./fotos /copias/fotos`.
 
-### API
+### <picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/sections/api-dark.svg"><img src="assets/readme/sections/api-light.svg" height="22" align="top" alt=""></picture> API
 
 La interfaz usa la misma API JSON documentada en `/api/docs`:
 
@@ -324,12 +321,9 @@ Si defines `AUTH`, todas las rutas excepto `/api/health` piden autenticación HT
 Basic. El navegador muestra el diálogo de credenciales; la CLI usa
 `--auth USUARIO:CONTRASEÑA` o `DISCDRIVE_AUTH` (y si falta, `AUTH` de `.env`).
 
-## <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/sections/configuration-dark.svg">
-  <img src="assets/readme/sections/configuration-light.svg" height="28" align="top" alt="">
-</picture> Configuración
+## <picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/sections/configuration-dark.svg"><img src="assets/readme/sections/configuration-light.svg" height="28" align="top" alt=""></picture> Configuración
 
-### Preparar Discord
+### <picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/sections/discord-dark.svg"><img src="assets/readme/sections/discord-light.svg" height="22" align="top" alt=""></picture> Preparar Discord
 
 Necesitas un servidor de Discord donde puedas crear webhooks.
 
@@ -386,10 +380,7 @@ Todo se configura con variables de entorno, también desde `.env`.
 `QUOTA_GB` y `MAX_UPLOAD_MB` son comprobaciones blandas de DiscDrive; Discord no
 las aplica.
 
-## <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/sections/how-it-works-dark.svg">
-  <img src="assets/readme/sections/how-it-works-light.svg" height="28" align="top" alt="">
-</picture> Cómo funciona
+## <picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/sections/how-it-works-dark.svg"><img src="assets/readme/sections/how-it-works-light.svg" height="28" align="top" alt=""></picture> Cómo funciona
 
 1. La interfaz (o la CLI) envía un archivo al servidor FastAPI.
 2. El servidor lo divide en fragmentos (20 MB por defecto), cifra cada fragmento
@@ -416,7 +407,7 @@ las aplica.
    bot a una actividad «Playing …» con la cantidad de subidas activas y su
    progreso, y vuelve a su actividad Watching cuando queda inactivo.
 
-### Cifrado
+### <picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/sections/encryption-dark.svg"><img src="assets/readme/sections/encryption-light.svg" height="22" align="top" alt=""></picture> Cifrado
 
 DiscDrive cifra los bytes de los archivos y los nombres de los adjuntos de
 Discord antes de subirlos:
@@ -446,10 +437,7 @@ Discord antes de subirlos:
   modificar adjuntos en Discord podría corromper descargas, y DiscDrive no
   verifica que los bytes descifrados estén intactos.
 
-## <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/sections/layout-dark.svg">
-  <img src="assets/readme/sections/layout-light.svg" height="28" align="top" alt="">
-</picture> Estructura del proyecto
+## <picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/sections/layout-dark.svg"><img src="assets/readme/sections/layout-light.svg" height="28" align="top" alt=""></picture> Estructura del proyecto
 
 ```
 app.py                    entrada para uvicorn y python app.py
@@ -482,10 +470,7 @@ tools/
 Las entradas del ZIP usan el formato `<carpeta>/<ruta>` y nombres únicos en el
 primer nivel si dos elementos seleccionados se llaman igual.
 
-## <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/sections/limits-dark.svg">
-  <img src="assets/readme/sections/limits-light.svg" height="28" align="top" alt="">
-</picture> Limitaciones y uso responsable
+## <picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/sections/limits-dark.svg"><img src="assets/readme/sections/limits-light.svg" height="28" align="top" alt=""></picture> Limitaciones y uso responsable
 
 - **Usa HTTPS con `AUTH`.** HTTP Basic sobre HTTP plano expone la contraseña a
   cualquiera en la red. DiscDrive no termina TLS; usa un proxy inverso.
@@ -536,10 +521,7 @@ Esta herramienta se proporciona únicamente con fines personales, educativos y d
 
 Proyecto personal / experimental. Sin garantías. Sin soporte.
 
-## <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/sections/license-dark.svg">
-  <img src="assets/readme/sections/license-light.svg" height="28" align="top" alt="">
-</picture> Licencia
+## <picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/sections/license-dark.svg"><img src="assets/readme/sections/license-light.svg" height="28" align="top" alt=""></picture> Licencia
 
 MIT. Consulta [LICENSE](LICENSE). Los iconos del README usan glifos de Material
 Symbols Rounded (Apache-2.0); consulta
