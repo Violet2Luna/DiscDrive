@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile
@@ -12,9 +13,9 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
-from discdrive.config import VERSION, Settings
+from discdrive.config import VERSION, Settings, write_env_file
 from discdrive.db import ROOT_ID
-from discdrive.errors import BadRequest, NotFound
+from discdrive.errors import BadRequest, Conflict, NotFound
 from discdrive.media import MediaService
 from discdrive.previews import convert_jxl_to_jpeg
 from discdrive.storage import StorageService
@@ -47,6 +48,36 @@ class NodeUpdate(BaseModel):
     parent_id: str | None = None
 
 
+class SetupRequest(BaseModel):
+    webhooks: str | list[str]
+    bot_token: str = ""
+
+
+def _parse_setup_webhooks(raw: str | list[str]) -> tuple[str, ...]:
+    if isinstance(raw, str):
+        parts = raw.replace("\r\n", "\n").replace("\n", ",").split(",")
+    else:
+        parts = []
+        for entry in raw:
+            parts.extend(entry.replace("\r\n", "\n").replace("\n", ",").split(","))
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for part in parts:
+        url = part.strip()
+        if not url:
+            continue
+        if any(ch.isspace() or ord(ch) < 32 for ch in url):
+            raise BadRequest("Webhook URLs must not contain spaces or control characters")
+        if not url.startswith(("http://", "https://")):
+            raise BadRequest("Webhook URLs must start with http:// or https://")
+        if url not in seen:
+            seen.add(url)
+            cleaned.append(url)
+    if not cleaned:
+        raise BadRequest("Add at least one Discord webhook URL")
+    return tuple(cleaned)
+
+
 @router.get("/health", summary="Health check")
 async def health(request: Request) -> dict[str, object]:
     settings: Settings = request.app.state.settings
@@ -54,12 +85,97 @@ async def health(request: Request) -> dict[str, object]:
         "status": "ok",
         "version": VERSION,
         "configured": settings.configured,
+        "needs_setup": settings.needs_setup,
     }
 
 
 @router.get("/config", summary="Public application configuration")
-async def config(settings: Settings = Depends(get_settings)) -> dict[str, object]:
-    return settings.summary()
+async def config(
+    settings: Settings = Depends(get_settings),
+    storage: StorageService = Depends(get_storage),
+) -> dict[str, object]:
+    data = settings.summary()
+    data["key_created"] = storage.key_created
+    data["db_created"] = storage.db_created
+    return data
+
+
+@router.get("/setup", summary="First-run setup status")
+async def setup_status(
+    settings: Settings = Depends(get_settings),
+    storage: StorageService = Depends(get_storage),
+) -> dict[str, object]:
+    return {
+        "needs_setup": settings.needs_setup,
+        "configured": settings.configured,
+        "env_exists": settings.env_exists,
+        "env_path": str(settings.resolved_env_path),
+        "key_path": str(settings.key_path),
+        "key_created": storage.key_created,
+        "db_path": str(settings.db_path),
+        "db_created": storage.db_created,
+        "has_bot": settings.has_bot,
+        "webhook_count": settings.webhook_count,
+    }
+
+
+@router.post("/setup", summary="Complete first-run setup and write .env")
+async def complete_setup(
+    payload: SetupRequest,
+    request: Request,
+    settings: Settings = Depends(get_settings),
+    storage: StorageService = Depends(get_storage),
+) -> dict[str, object]:
+    if not settings.needs_setup:
+        raise Conflict(
+            "Setup is already complete. Edit .env and restart to change settings."
+        )
+    webhooks = _parse_setup_webhooks(payload.webhooks)
+    bot_token = payload.bot_token.strip()
+    if any(ch in bot_token for ch in ("\r", "\n", "\x00")):
+        raise BadRequest("Bot token must not contain newlines or control characters")
+
+    env_path = settings.resolved_env_path
+    try:
+        write_env_file(
+            env_path,
+            {
+                "DISCORD_WEBHOOKS": ",".join(webhooks),
+                "DISCORD_BOT_TOKEN": bot_token,
+            },
+        )
+    except ValueError as exc:
+        raise BadRequest(str(exc)) from exc
+
+    new_settings = replace(
+        settings,
+        webhooks=webhooks,
+        bot_token=bot_token,
+        env_path=env_path,
+    )
+    apply_settings = getattr(request.app.state, "apply_settings", None)
+    if apply_settings is not None:
+        apply_settings(new_settings)
+    else:
+        request.app.state.settings = new_settings
+        storage.settings = new_settings
+        storage.discord.settings = new_settings
+
+    summary = new_settings.summary()
+    summary["key_created"] = storage.key_created
+    summary["db_created"] = storage.db_created
+    logger.info(
+        "First-run setup saved to %s (webhooks=%d bot=%s)",
+        env_path,
+        len(webhooks),
+        bool(bot_token),
+    )
+    return {
+        "configured": True,
+        "env_path": str(env_path),
+        "key_path": str(new_settings.key_path),
+        "config": summary,
+    }
 
 
 @router.get("/nodes", summary="List a folder")
@@ -140,7 +256,10 @@ async def upload(
     storage: StorageService = Depends(get_storage),
 ) -> dict[str, object]:
     if not storage.settings.configured:
-        raise BadRequest("No Discord webhooks are configured. Edit .env and restart.")
+        raise BadRequest(
+            "No Discord webhooks are configured. "
+            "Complete setup in the web UI or edit .env and restart."
+        )
     if not file.filename:
         raise BadRequest("The uploaded file has no name")
 

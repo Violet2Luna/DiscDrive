@@ -87,7 +87,9 @@ class Database:
         finally:
             await db.close()
 
-    async def init(self) -> None:
+    async def init(self) -> bool:
+        """Initialize the SQLite database. Returns True if newly created."""
+        existed = self.path.exists()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         async with self.connect() as db:
             await db.execute("PRAGMA journal_mode = WAL")
@@ -103,6 +105,7 @@ class Database:
                 (ROOT_ID, "My Drive", now, now),
             )
             await db.commit()
+        return not existed
 
     # -- reads -------------------------------------------------------------
 

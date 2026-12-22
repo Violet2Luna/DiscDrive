@@ -163,14 +163,32 @@ de trabajadores, sin ORM y sin paso de compilación del frontend.
 ```bash
 git clone https://github.com/Violet2Luna/DiscDrive.git
 cd DiscDrive
-cp .env.example .env
-# edita .env y define DISCORD_WEBHOOKS (y opcionalmente DISCORD_BOT_TOKEN)
 uv sync
 uv run python -m discdrive
 ```
 
-Abre <http://localhost:3000>. La documentación de la API está en
-<http://localhost:3000/api/docs>.
+Abre <http://localhost:3000>. En el primer arranque:
+
+- Si `discdrive.key` no existe en `DATA_DIR` (`./var` por defecto), DiscDrive
+  genera una clave aleatoria AES-256 con permisos `0600` y muestra un aviso en
+  el registro. **Guarda una copia de `discdrive.key` en un lugar seguro**: si la
+  pierdes, los archivos cifrados no se podrán recuperar.
+- Si `discdrive.db` no existe en `DATA_DIR`, DiscDrive crea e inicializa la base
+  de datos SQLite automáticamente.
+- Si `.env` no existe (o `DISCORD_WEBHOOKS` está vacío), la interfaz web muestra
+  una pantalla de configuración inicial donde confirmas la copia de seguridad de
+  `discdrive.key`, añades tus URLs de webhook y el token del bot (opcional), y
+  se guarda todo en `.env` (permisos `0600`). Los cambios se aplican al momento
+  sin reiniciar.
+
+Si prefieres configurar manualmente antes de arrancar:
+
+```bash
+cp .env.example .env
+# edita .env y define DISCORD_WEBHOOKS (y opcionalmente DISCORD_BOT_TOKEN)
+```
+
+La documentación de la API está en <http://localhost:3000/api/docs>.
 
 Para desarrollo con recarga automática:
 
@@ -303,6 +321,8 @@ La interfaz usa la misma API JSON documentada en `/api/docs`:
 | --- | --- | --- |
 | `GET` | `/api/health` | Comprobación de salud; siempre accesible sin auth. |
 | `GET` | `/api/config` | Resumen público de configuración, sin secretos. |
+| `GET` | `/api/setup` | Estado del primer arranque (`.env`, `discdrive.key` y `discdrive.db`). |
+| `POST` | `/api/setup` | Completa la configuración inicial, escribe `.env` (`0600`) y aplica los ajustes sin reiniciar. Devuelve `409` una vez configurado. |
 | `GET` | `/api/nodes?parent_id=root` | Lista una carpeta con su ruta. |
 | `GET` | `/api/nodes/{id}` | Obtiene un elemento y su ruta. |
 | `POST` | `/api/folders` | Crea una carpeta. |
@@ -331,7 +351,8 @@ Necesitas un servidor de Discord donde puedas crear webhooks.
    permiten subidas en paralelo.
 2. En cada canal: **Editar canal → Integraciones → Webhooks → Nuevo webhook** y
    copia la URL.
-3. Escribe las URLs en `.env`, separadas por comas:
+3. Pega las URLs en la configuración inicial de la interfaz web o escríbelas en
+   `.env` separadas por comas:
 
    ```env
    DISCORD_WEBHOOKS=https://discord.com/api/webhooks/123/abc,https://discord.com/api/webhooks/456/def

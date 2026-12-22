@@ -35,7 +35,8 @@ class ChunkCipher:
         self._key = key
 
     @classmethod
-    def load_or_create(cls, path: Path) -> ChunkCipher:
+    def load_or_create_with_status(cls, path: Path) -> tuple[ChunkCipher, bool]:
+        """Load the encryption key or generate a new one, returning (cipher, created)."""
         path.parent.mkdir(parents=True, exist_ok=True)
         try:
             text = path.read_text(encoding="ascii").strip()
@@ -45,21 +46,26 @@ class ChunkCipher:
             try:
                 fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             except FileExistsError:
-                return cls.load_or_create(path)
+                return cls.load_or_create_with_status(path)
             with os.fdopen(fd, "w", encoding="ascii") as handle:
                 handle.write(token + "\n")
             try:
                 os.chmod(path, 0o600)
             except OSError:
                 pass
-            return cls(key)
+            return cls(key), True
         try:
             key = base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
         except (ValueError, TypeError) as exc:
             raise ValueError(f"Invalid encryption key file: {path}") from exc
         if len(key) != KEY_SIZE:
             raise ValueError(f"Invalid encryption key file: {path}")
-        return cls(key)
+        return cls(key), False
+
+    @classmethod
+    def load_or_create(cls, path: Path) -> ChunkCipher:
+        cipher, _ = cls.load_or_create_with_status(path)
+        return cipher
 
     @staticmethod
     def _file_base(file_id: str) -> int:

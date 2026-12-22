@@ -52,6 +52,8 @@ class StorageService:
         self.db = db
         self.discord = discord
         self._cipher: ChunkCipher | None = None
+        self.key_created = False
+        self.db_created = False
         self._hook_cursor = 0
         self._upload_progress: dict[str, dict[str, Any]] = {}
         try:
@@ -66,12 +68,25 @@ class StorageService:
 
     def _get_cipher(self) -> ChunkCipher:
         if self._cipher is None:
-            self._cipher = ChunkCipher.load_or_create(self.settings.key_path)
+            cipher, created = ChunkCipher.load_or_create_with_status(
+                self.settings.key_path
+            )
+            self._cipher = cipher
+            if created:
+                self.key_created = True
         return self._cipher
 
     async def init(self) -> None:
-        await self.db.init()
+        self.db_created = bool(await self.db.init())
+        if self.db_created:
+            logger.info("Created SQLite database at %s", self.db.path)
         self._get_cipher()
+        if self.key_created:
+            logger.warning(
+                "Generated new encryption key at %s. Save a backup copy in a "
+                "safe place: losing it makes encrypted files unrecoverable.",
+                self.settings.key_path,
+            )
         await self._sweep_pending_chunks()
 
     async def _sweep_pending_chunks(self) -> None:

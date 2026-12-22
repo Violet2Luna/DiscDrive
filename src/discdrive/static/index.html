@@ -83,10 +83,20 @@
 
     <div id="setupBanner" class="banner warning hidden">
       <i aria-hidden="true">warning</i>
-      <div>
+      <div class="banner-body">
         <strong>Setup required.</strong>
-        Add at least one <code>DISCORD_WEBHOOKS</code> URL to <code>.env</code> and restart the server.
+        Configure your Discord webhooks (and optional bot token) to start using DiscDrive.
       </div>
+      <button id="openSetupBtn" class="btn btn--tonal banner-action" type="button">Complete setup</button>
+    </div>
+
+    <div id="keyBackupBanner" class="banner warning hidden" role="alert">
+      <i aria-hidden="true">key</i>
+      <div class="banner-body">
+        <strong>Back up your encryption key.</strong>
+        A new key was generated at <code id="keyBackupPath">discdrive.key</code>. Save a copy in a safe place—losing it makes encrypted files unrecoverable.
+      </div>
+      <button id="dismissKeyBanner" class="icon-btn small" type="button" aria-label="Dismiss warning" data-tooltip="Dismiss"><i aria-hidden="true">close</i></button>
     </div>
 
     <div class="toolbar">
@@ -231,6 +241,56 @@
     <button type="button" class="icon-btn" data-close aria-label="Close" data-tooltip="Close"><i aria-hidden="true">close</i></button>
   </div>
   <div id="statsContent" class="stats-content"></div>
+</dialog>
+
+<dialog id="setupDialog" class="modal wide setup-dialog" aria-labelledby="setupTitle">
+  <form id="setupForm" novalidate>
+    <div class="setup-head">
+      <span class="setup-mark" aria-hidden="true"><i>settings</i></span>
+      <div>
+        <h2 id="setupTitle">Welcome to DiscDrive</h2>
+        <p id="setupSubtitle">No configuration was found. Add your Discord webhooks and optional bot token to create <code>.env</code> and get started.</p>
+      </div>
+    </div>
+
+    <div class="setup-key-card" role="alert">
+      <i class="setup-key-icon" aria-hidden="true">key</i>
+      <div class="setup-key-copy">
+        <strong>Save a copy of <code>discdrive.key</code> in a safe place</strong>
+        <p id="setupKeyMessage">Your encryption key is stored at <code id="setupKeyPath">var/discdrive.key</code>. Losing this file makes all uploaded files permanently unrecoverable.</p>
+        <label class="setup-check" for="setupKeyAck">
+          <input id="setupKeyAck" type="checkbox" required>
+          <span>I have saved a backup copy of <code>discdrive.key</code> in a safe place.</span>
+        </label>
+      </div>
+    </div>
+
+    <div class="setup-fields">
+      <div class="setup-field">
+        <label for="setupWebhooks" class="setup-label">Discord webhook URLs <span class="setup-req">(required)</span></label>
+        <textarea id="setupWebhooks" class="setup-textarea" rows="3" spellcheck="false" autocomplete="off" placeholder="https://discord.com/api/webhooks/123456/token&#10;https://discord.com/api/webhooks/789012/token" required></textarea>
+        <span class="setup-hint">One URL per line or separated by commas. More webhooks mean faster uploads.</span>
+      </div>
+
+      <div class="setup-field">
+        <label for="setupBotToken" class="setup-label">Discord bot token <span class="setup-opt">(optional)</span></label>
+        <div class="setup-token-row">
+          <input id="setupBotToken" class="setup-input" type="password" spellcheck="false" autocomplete="off" placeholder="Paste your bot token">
+          <button id="setupToggleToken" class="icon-btn" type="button" aria-label="Show bot token" data-tooltip="Show token"><i aria-hidden="true">visibility</i></button>
+        </div>
+        <span class="setup-hint">Enables attachment URL refresh, message deletion on Discord, and online bot presence.</span>
+      </div>
+    </div>
+
+    <p id="setupError" class="setup-error hidden" role="alert"></p>
+
+    <div class="setup-footer">
+      <span class="setup-env-note">Saved to <code id="setupEnvPath">.env</code> (owner-only permissions)</span>
+      <button id="setupSubmit" type="submit" class="btn btn--filled">
+        <i aria-hidden="true">check</i><span>Save &amp; continue</span>
+      </button>
+    </div>
+  </form>
 </dialog>
 
 <dialog id="previewDialog" class="preview">

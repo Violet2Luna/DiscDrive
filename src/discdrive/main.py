@@ -45,11 +45,43 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     discord = DiscordClient(settings)
     storage = StorageService(settings, db, discord)
     media = MediaService(settings, storage)
+    presence_task: asyncio.Task[None] | None = None
+
+    def start_presence() -> None:
+        nonlocal presence_task
+        current = app.state.settings
+        try:
+            discord.start_bot_gateway()
+            if (
+                presence_task is None
+                and current.bot_token
+                and current.bot_gateway
+                and current.bot_upload_presence
+            ):
+                presence_task = asyncio.create_task(
+                    watch_upload_presence(current, storage, discord),
+                    name="discdrive-upload-presence",
+                )
+        except Exception as exc:  # noqa: BLE001 - presence must not block startup
+            logger.warning("Could not start the bot gateway: %s", exc)
+
+    def apply_settings(new_settings: Settings) -> None:
+        previous_token = app.state.settings.bot_token
+        app.state.settings = new_settings
+        storage.settings = new_settings
+        discord.settings = new_settings
+        media.settings = new_settings
+        if new_settings.bot_token != previous_token:
+            discord._bot_identity = None
+            discord._identity_failed = False
+        if new_settings.bot_token and new_settings.bot_gateway:
+            start_presence()
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
-        settings.data_dir.mkdir(parents=True, exist_ok=True)
-        tmp_dir = settings.data_dir / "tmp"
+        current = app.state.settings
+        current.data_dir.mkdir(parents=True, exist_ok=True)
+        tmp_dir = current.data_dir / "tmp"
         tmp_dir.mkdir(parents=True, exist_ok=True)
         for pattern in ("discdrive-*.zip", "discdrive-preview-*"):
             for stale in tmp_dir.glob(pattern):
@@ -65,33 +97,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         await storage.init()
         media.setup()
         logger.info(
-            "%s %s ready | webhooks=%d bot=%s auth=%s data=%s",
+            "%s %s ready | webhooks=%d bot=%s auth=%s env=%s data=%s",
             APP_NAME,
             VERSION,
-            settings.webhook_count,
-            settings.has_bot,
-            settings.auth_enabled,
-            settings.data_dir,
+            current.webhook_count,
+            current.has_bot,
+            current.auth_enabled,
+            current.env_exists,
+            current.data_dir,
         )
-        if not settings.configured:
-            logger.warning(
-                "No Discord webhooks configured. Set DISCORD_WEBHOOKS in .env "
-                "and restart the server."
-            )
-        presence_task: asyncio.Task[None] | None = None
-        try:
-            discord.start_bot_gateway()
-            if (
-                settings.bot_token
-                and settings.bot_gateway
-                and settings.bot_upload_presence
-            ):
-                presence_task = asyncio.create_task(
-                    watch_upload_presence(settings, storage, discord),
-                    name="discdrive-upload-presence",
+        if not current.configured:
+            if not current.env_exists:
+                logger.warning(
+                    "No .env file found at %s. Open the web UI to complete "
+                    "first-time setup.",
+                    current.resolved_env_path,
                 )
-        except Exception as exc:  # noqa: BLE001 - presence must not block startup
-            logger.warning("Could not start the bot gateway: %s", exc)
+            else:
+                logger.warning(
+                    "No Discord webhooks configured. Open the web UI to "
+                    "complete setup or set DISCORD_WEBHOOKS in .env."
+                )
+        start_presence()
         try:
             yield
         finally:
@@ -118,6 +145,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.discord = discord
     app.state.storage = storage
     app.state.media = media
+    app.state.apply_settings = apply_settings
 
     app.add_middleware(BasicAuthMiddleware, credentials=settings.auth or None)
     app.add_middleware(SecurityHeadersMiddleware)

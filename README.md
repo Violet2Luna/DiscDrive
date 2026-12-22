@@ -162,14 +162,31 @@ worker queue, no ORM and no frontend build step.
 ```bash
 git clone https://github.com/Violet2Luna/DiscDrive.git
 cd DiscDrive
-cp .env.example .env
-# edit .env and set DISCORD_WEBHOOKS (and optionally DISCORD_BOT_TOKEN)
 uv sync
 uv run python -m discdrive
 ```
 
-Open <http://localhost:3000>. The API documentation is at
-<http://localhost:3000/api/docs>.
+Open <http://localhost:3000>. On first run:
+
+- If `discdrive.key` does not exist in `DATA_DIR` (`./var` by default), DiscDrive
+  generates a random AES-256 encryption key with `0600` permissions and logs a
+  backup reminder. **Save a copy of `discdrive.key` in a safe place** — losing
+  it makes encrypted files permanently unrecoverable.
+- If `discdrive.db` does not exist in `DATA_DIR`, DiscDrive creates and
+  initializes the SQLite database automatically.
+- If `.env` does not exist (or `DISCORD_WEBHOOKS` is empty), the web UI opens a
+  first-time setup screen where you confirm the `discdrive.key` backup, enter
+  your Discord webhook URL(s) and optional bot token, and save them directly to
+  `.env` (`0600` permissions). Changes apply immediately with no restart needed.
+
+If you prefer configuring manually before starting:
+
+```bash
+cp .env.example .env
+# edit .env and set DISCORD_WEBHOOKS (and optionally DISCORD_BOT_TOKEN)
+```
+
+The API documentation is at <http://localhost:3000/api/docs>.
 
 For development with auto-reload:
 
@@ -304,6 +321,8 @@ The UI uses the same JSON API that is documented at `/api/docs`:
 | --- | --- | --- |
 | `GET` | `/api/health` | Health check; always available without auth. |
 | `GET` | `/api/config` | Public, secret-free configuration summary. |
+| `GET` | `/api/setup` | First-run setup status (`.env`, `discdrive.key`, and `discdrive.db` state). |
+| `POST` | `/api/setup` | Complete first-run setup, write `.env` (`0600`), and apply settings live. Returns `409` once configured. |
 | `GET` | `/api/nodes?parent_id=root` | List a folder with its path. |
 | `GET` | `/api/nodes/{id}` | Get one item and its path. |
 | `POST` | `/api/folders` | Create a folder. |
@@ -332,7 +351,8 @@ You need a Discord server where you can create webhooks.
    uploads run in parallel.
 2. In each channel: **Edit channel → Integrations → Webhooks → New Webhook**,
    then copy the webhook URL.
-3. Put the URLs in `.env`, separated by commas:
+3. Paste the URLs into the web UI first-run setup, or put them in `.env`
+   separated by commas:
 
    ```env
    DISCORD_WEBHOOKS=https://discord.com/api/webhooks/123/abc,https://discord.com/api/webhooks/456/def

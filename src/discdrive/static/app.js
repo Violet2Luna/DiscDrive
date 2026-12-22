@@ -15,6 +15,21 @@ const dom = {
   fabUpload: $("fabUpload"),
   appBar: document.querySelector(".app-bar"),
   setupBanner: $("setupBanner"),
+  openSetupBtn: $("openSetupBtn"),
+  keyBackupBanner: $("keyBackupBanner"),
+  keyBackupPath: $("keyBackupPath"),
+  dismissKeyBanner: $("dismissKeyBanner"),
+  setupDialog: $("setupDialog"),
+  setupForm: $("setupForm"),
+  setupKeyPath: $("setupKeyPath"),
+  setupKeyMessage: $("setupKeyMessage"),
+  setupKeyAck: $("setupKeyAck"),
+  setupWebhooks: $("setupWebhooks"),
+  setupBotToken: $("setupBotToken"),
+  setupToggleToken: $("setupToggleToken"),
+  setupError: $("setupError"),
+  setupEnvPath: $("setupEnvPath"),
+  setupSubmit: $("setupSubmit"),
   breadcrumbs: $("breadcrumbs"),
   gridViewBtn: $("gridViewBtn"),
   listViewBtn: $("listViewBtn"),
@@ -773,10 +788,70 @@ async function loadStats() {
   }
 }
 
+function showSetupError(message) {
+  if (!dom.setupError) return;
+  if (!message) {
+    dom.setupError.textContent = "";
+    dom.setupError.classList.add("hidden");
+    return;
+  }
+  dom.setupError.textContent = message;
+  dom.setupError.classList.remove("hidden");
+}
+
+function updateSetupBanners() {
+  const cfg = state.config;
+  if (!cfg) return;
+  const needsSetup = Boolean(cfg.needs_setup || !cfg.configured);
+  dom.setupBanner.classList.toggle("hidden", !needsSetup);
+  if (dom.keyBackupBanner) {
+    const showKeyBanner =
+      Boolean(cfg.key_created) &&
+      !needsSetup &&
+      storeGet("discdrive-key-banner-dismissed", "") !== String(cfg.key_path || "");
+    dom.keyBackupBanner.classList.toggle("hidden", !showKeyBanner);
+    if (showKeyBanner && dom.keyBackupPath && cfg.key_path) {
+      dom.keyBackupPath.textContent = cfg.key_path;
+    }
+  }
+}
+
+async function openSetupDialog() {
+  if (!dom.setupDialog) return;
+  showSetupError("");
+  try {
+    const info = await api("/api/setup");
+    if (!info.needs_setup) return;
+    if (dom.setupKeyPath && info.key_path) {
+      dom.setupKeyPath.textContent = info.key_path;
+    }
+    if (dom.setupEnvPath && info.env_path) {
+      dom.setupEnvPath.textContent = info.env_path;
+    }
+    if (dom.setupKeyMessage && info.key_path) {
+      const lead = info.key_created
+        ? "A new encryption key was just generated at "
+        : "Your encryption key is stored at ";
+      dom.setupKeyMessage.replaceChildren(
+        document.createTextNode(lead),
+        make("code", "", info.key_path),
+        document.createTextNode(
+          ". Losing this file makes all uploaded files permanently unrecoverable.",
+        ),
+      );
+    }
+  } catch (error) {
+    showSetupError(`Could not load setup status: ${error.message}`);
+  }
+  if (!dom.setupDialog.open) {
+    dom.setupDialog.showModal();
+  }
+}
+
 async function loadConfig() {
   state.config = await api("/api/config");
-  dom.setupBanner.classList.toggle("hidden", Boolean(state.config.configured));
   dom.appVersion.textContent = `DiscDrive ${state.config.version}`;
+  updateSetupBanners();
 }
 
 async function openStatsDialog() {
@@ -2702,6 +2777,88 @@ dom.previewDialog.addEventListener("close", () => {
   dom.previewBody.replaceChildren();
 });
 
+if (dom.openSetupBtn) {
+  dom.openSetupBtn.addEventListener("click", () => {
+    openSetupDialog();
+  });
+}
+
+if (dom.dismissKeyBanner) {
+  dom.dismissKeyBanner.addEventListener("click", () => {
+    dom.keyBackupBanner.classList.add("hidden");
+    if (state.config && state.config.key_path) {
+      storeSet("discdrive-key-banner-dismissed", String(state.config.key_path));
+    }
+  });
+}
+
+if (dom.setupDialog) {
+  dom.setupDialog.addEventListener("cancel", (event) => {
+    if (state.config && state.config.needs_setup) {
+      event.preventDefault();
+    }
+  });
+}
+
+if (dom.setupToggleToken && dom.setupBotToken) {
+  dom.setupToggleToken.addEventListener("click", () => {
+    const hidden = dom.setupBotToken.type === "password";
+    dom.setupBotToken.type = hidden ? "text" : "password";
+    const icon = dom.setupToggleToken.querySelector("i");
+    if (icon) icon.textContent = hidden ? "visibility_off" : "visibility";
+    const label = hidden ? "Hide bot token" : "Show bot token";
+    dom.setupToggleToken.setAttribute("aria-label", label);
+    dom.setupToggleToken.dataset.tooltip = label;
+  });
+}
+
+if (dom.setupForm) {
+  dom.setupForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    showSetupError("");
+    const webhooks = dom.setupWebhooks ? dom.setupWebhooks.value.trim() : "";
+    const botToken = dom.setupBotToken ? dom.setupBotToken.value.trim() : "";
+    if (!dom.setupKeyAck || !dom.setupKeyAck.checked) {
+      showSetupError(
+        "Confirm that you have saved a backup copy of discdrive.key in a safe place.",
+      );
+      if (dom.setupKeyAck) dom.setupKeyAck.focus();
+      return;
+    }
+    if (!webhooks) {
+      showSetupError("Add at least one Discord webhook URL.");
+      if (dom.setupWebhooks) dom.setupWebhooks.focus();
+      return;
+    }
+    const labelSpan = dom.setupSubmit && dom.setupSubmit.querySelector("span");
+    if (dom.setupSubmit) dom.setupSubmit.disabled = true;
+    if (labelSpan) labelSpan.textContent = "Saving…";
+    try {
+      const data = await api("/api/setup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ webhooks, bot_token: botToken }),
+      });
+      state.config = data.config;
+      if (state.config && state.config.key_path) {
+        storeSet("discdrive-key-banner-dismissed", String(state.config.key_path));
+      }
+      if (dom.setupWebhooks) dom.setupWebhooks.value = "";
+      if (dom.setupBotToken) dom.setupBotToken.value = "";
+      dom.setupDialog.close();
+      updateSetupBanners();
+      showSnackbar("Setup complete. DiscDrive is ready.");
+      loadStats();
+      await refreshCurrent();
+    } catch (error) {
+      showSetupError(error.message);
+    } finally {
+      if (dom.setupSubmit) dom.setupSubmit.disabled = false;
+      if (labelSpan) labelSpan.textContent = "Save & continue";
+    }
+  });
+}
+
 /* -- Routing and start ---------------------------------------------------- */
 
 window.addEventListener("hashchange", () => {
@@ -2729,6 +2886,10 @@ async function start() {
   }
   loadStats();
   await route();
+  if (state.config && state.config.needs_setup) {
+    await openSetupDialog();
+    return;
+  }
   await resumeServerUploads();
 }
 

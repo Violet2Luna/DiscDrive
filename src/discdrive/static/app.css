@@ -675,23 +675,46 @@ progress::-moz-progress-bar {
 
 .banner {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 12px;
   padding: 14px 16px;
   margin-bottom: 16px;
   border-radius: var(--r-l);
   font-size: var(--type-body-medium);
   line-height: 1.45;
+  flex-wrap: wrap;
 }
 
 .banner i {
-  margin-top: 1px;
   font-size: 22px;
+}
+
+.banner-body {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.banner-action {
+  flex-shrink: 0;
 }
 
 .banner.warning {
   background: var(--tertiary-container);
   color: var(--on-tertiary-container);
+}
+
+.banner.warning .btn--tonal {
+  background: color-mix(in srgb, var(--on-tertiary-container) 12%, transparent);
+  color: var(--on-tertiary-container);
+}
+
+.banner.warning .btn--tonal:hover {
+  background: color-mix(in srgb, var(--on-tertiary-container) 20%, transparent);
+}
+
+.banner.warning code {
+  background: color-mix(in srgb, var(--on-tertiary-container) 12%, transparent);
+  color: inherit;
 }
 
 .toolbar {
@@ -2428,6 +2451,196 @@ dialog.preview[open] {
   .file-card .file-menu {
     opacity: 1;
   }
+}
+
+/* -- First-run setup ------------------------------------------------------ */
+
+dialog.setup-dialog {
+  width: min(600px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  padding: 28px;
+  overflow-y: auto;
+}
+
+.setup-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  margin-bottom: 20px;
+}
+
+.setup-mark {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 48px;
+  height: 48px;
+  border-radius: var(--r-l);
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+}
+
+.setup-mark i {
+  font-size: 26px;
+}
+
+.setup-head h2 {
+  margin: 0 0 4px;
+}
+
+.setup-key-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 16px;
+  margin-bottom: 20px;
+  border-radius: var(--r-xl);
+  background: var(--tertiary-container);
+  color: var(--on-tertiary-container);
+}
+
+.setup-key-icon {
+  margin-top: 2px;
+  font-size: 24px;
+}
+
+.setup-key-copy {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.setup-key-copy strong {
+  font-size: var(--type-title-medium);
+  line-height: 1.3;
+}
+
+.setup-key-copy p {
+  margin: 0;
+  color: inherit;
+  font-size: var(--type-body-medium);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.setup-key-copy code {
+  background: color-mix(in srgb, var(--on-tertiary-container) 14%, transparent);
+  color: inherit;
+}
+
+.setup-check {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 4px;
+  font-size: var(--type-body-medium);
+  font-weight: 500;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.setup-check input {
+  width: 18px;
+  height: 18px;
+  margin: 2px 0 0;
+  flex-shrink: 0;
+  accent-color: var(--primary);
+}
+
+.setup-fields {
+  display: grid;
+  gap: 16px;
+}
+
+.setup-field {
+  display: grid;
+  gap: 6px;
+}
+
+.setup-label {
+  color: var(--on-surface);
+  font-size: var(--type-label-large);
+  font-weight: 500;
+}
+
+.setup-req {
+  color: var(--primary);
+  font-weight: 400;
+}
+
+.setup-opt {
+  color: var(--on-surface-variant);
+  font-weight: 400;
+}
+
+.setup-textarea,
+.setup-input {
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--outline);
+  border-radius: var(--r-m);
+  background: var(--surface);
+  color: var(--on-surface);
+  font-family: var(--mono);
+  font-size: var(--type-body-medium);
+  line-height: 1.45;
+  outline: none;
+  transition:
+    border-color 0.2s var(--effects),
+    box-shadow 0.2s var(--effects);
+}
+
+.setup-textarea {
+  resize: vertical;
+  min-height: 92px;
+}
+
+.setup-textarea:focus,
+.setup-input:focus {
+  border-color: var(--primary);
+  box-shadow: inset 0 0 0 1px var(--primary);
+}
+
+.setup-token-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.setup-token-row .setup-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 48px;
+}
+
+.setup-hint {
+  color: var(--on-surface-variant);
+  font-size: var(--type-body-small);
+  line-height: 1.4;
+}
+
+.setup-error {
+  margin: 14px 0 0;
+  padding: 10px 14px;
+  border-radius: var(--r-m);
+  background: var(--error-container);
+  color: var(--on-error-container);
+  font-size: var(--type-body-medium);
+}
+
+.setup-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 22px;
+  flex-wrap: wrap;
+}
+
+.setup-env-note {
+  color: var(--on-surface-variant);
+  font-size: var(--type-body-small);
+  overflow-wrap: anywhere;
 }
 
 @media (prefers-reduced-motion: reduce) {

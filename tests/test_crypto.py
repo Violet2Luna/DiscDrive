@@ -5,11 +5,13 @@ from discdrive.crypto import ChunkCipher
 
 def test_key_file_is_created_next_to_db_and_reused(tmp_path):
     path = tmp_path / "discdrive.key"
-    first = ChunkCipher.load_or_create(path)
+    first, created_first = ChunkCipher.load_or_create_with_status(path)
+    assert created_first is True
     assert path.is_file()
     assert path.stat().st_mode & 0o777 == 0o600
 
-    second = ChunkCipher.load_or_create(path)
+    second, created_second = ChunkCipher.load_or_create_with_status(path)
+    assert created_second is False
     file_id = "0123456789abcdef0123456789abcdef"
     data = b"same key decrypts this payload"
     assert second.decrypt_chunk(

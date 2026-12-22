@@ -245,18 +245,99 @@ def test_upload_ui_uses_one_progress_bar_with_step_counter(tmp_path):
 
 
 def test_upload_requires_webhooks(tmp_path):
-    settings = make_settings(tmp_path, webhooks=())
+    settings = make_settings(tmp_path, webhooks=(), env_path=tmp_path / ".env")
     app = create_app(settings)
     with TestClient(app) as client:
         page = client.get("/")
         assert page.status_code == 200
         assert client.get("/api/health").json()["configured"] is False
+        assert client.get("/api/health").json()["needs_setup"] is True
         response = client.post(
             "/api/upload",
             files={"file": ("hello.txt", b"hello", "text/plain")},
         )
         assert response.status_code == 400
         assert "webhook" in response.json()["detail"].lower()
+
+
+def test_first_run_creates_db_key_and_completes_setup(tmp_path):
+    env_path = tmp_path / ".env"
+    settings = make_settings(tmp_path, webhooks=(), bot_token="", env_path=env_path)
+    app = create_app(settings)
+    with TestClient(app) as client:
+        assert settings.db_path.is_file()
+        assert settings.key_path.is_file()
+        assert settings.key_path.stat().st_mode & 0o777 == 0o600
+        assert not env_path.exists()
+
+        status = client.get("/api/setup").json()
+        assert status["needs_setup"] is True
+        assert status["env_exists"] is False
+        assert status["key_created"] is True
+        assert status["db_created"] is True
+        assert status["key_path"] == str(settings.key_path)
+
+        bad = client.post("/api/setup", json={"webhooks": "ftp://invalid"})
+        assert bad.status_code == 400
+        assert not env_path.exists()
+
+        empty = client.post("/api/setup", json={"webhooks": "   "})
+        assert empty.status_code == 400
+
+        bad_token = client.post(
+            "/api/setup",
+            json={
+                "webhooks": "https://discord.test/api/webhooks/1/a",
+                "bot_token": "abc\ndef",
+            },
+        )
+        assert bad_token.status_code == 400
+
+        done = client.post(
+            "/api/setup",
+            json={
+                "webhooks": (
+                    "https://discord.test/api/webhooks/1/a\n"
+                    "https://discord.test/api/webhooks/2/b"
+                ),
+                "bot_token": "secret-bot-token",
+            },
+        )
+        assert done.status_code == 200
+        body = done.json()
+        assert body["configured"] is True
+        assert body["config"]["webhooks"] == 2
+        assert body["config"]["bot"] is True
+        assert body["config"]["env_exists"] is True
+        assert body["config"]["needs_setup"] is False
+        assert "secret-bot-token" not in json.dumps(body)
+        assert "/api/webhooks/" not in json.dumps(body)
+
+        assert env_path.is_file()
+        assert env_path.stat().st_mode & 0o777 == 0o600
+        env_text = env_path.read_text(encoding="utf-8")
+        assert (
+            "DISCORD_WEBHOOKS=https://discord.test/api/webhooks/1/a,"
+            "https://discord.test/api/webhooks/2/b"
+        ) in env_text
+        assert "DISCORD_BOT_TOKEN=secret-bot-token" in env_text
+
+        conflict = client.post(
+            "/api/setup",
+            json={"webhooks": "https://discord.test/api/webhooks/3/c"},
+        )
+        assert conflict.status_code == 409
+
+    # Restarting against the same data_dir detects existing db and key
+    restarted_settings = make_settings(
+        tmp_path, webhooks=(), bot_token="", env_path=env_path
+    )
+    restarted = create_app(restarted_settings)
+    with TestClient(restarted) as client:
+        status2 = client.get("/api/setup").json()
+        assert status2["key_created"] is False
+        assert status2["db_created"] is False
+        assert status2["env_exists"] is True
 
 
 def test_head_suffix_range_and_unsatisfiable_range(tmp_path):
