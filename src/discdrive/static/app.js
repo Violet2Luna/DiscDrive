@@ -123,6 +123,7 @@ function make(tag, className, text) {
 function iconEl(name) {
   const icon = document.createElement("i");
   icon.textContent = name;
+  icon.setAttribute("aria-hidden", "true");
   return icon;
 }
 
@@ -556,13 +557,8 @@ function createCard(item, searching) {
   const card = make("article", "file-card");
   card.dataset.id = item.id;
   card.dataset.kind = item.kind;
-  card.tabIndex = 0;
   card.draggable = true;
   card.setAttribute("role", "listitem");
-  card.setAttribute(
-    "aria-label",
-    `${item.kind === "folder" ? "Folder" : "File"}: ${item.name}`,
-  );
   if (state.selected.has(item.id)) card.classList.add("selected");
 
   const checkWrap = make("label", "file-check");
@@ -574,15 +570,24 @@ function createCard(item, searching) {
   checkWrap.appendChild(checkbox);
   card.appendChild(checkWrap);
 
-  const type = itemType(item);
-  const iconWrap = make("div", `file-icon type-${type}`);
-  iconWrap.appendChild(iconEl(iconFor(item)));
-  card.appendChild(iconWrap);
+  const open = make("button", "file-open");
+  open.type = "button";
+  open.dataset.open = item.id;
+  open.setAttribute(
+    "aria-label",
+    `${item.kind === "folder" ? "Open folder" : "Preview file"}: ${item.name}`,
+  );
 
-  const meta = make("div", "file-meta");
+  const type = itemType(item);
+  const iconWrap = make("span", `file-icon type-${type}`);
+  iconWrap.appendChild(iconEl(iconFor(item)));
+  open.appendChild(iconWrap);
+
+  const meta = make("span", "file-meta");
   meta.appendChild(make("span", "file-name", item.name));
   meta.appendChild(make("span", "file-sub", itemSubtitle(item, searching)));
-  card.appendChild(meta);
+  open.appendChild(meta);
+  card.appendChild(open);
 
   const menu = make("button", "file-menu");
   menu.type = "button";
@@ -1719,6 +1724,8 @@ function loadImagePreview(item, source, token) {
     const image = document.createElement("img");
     image.src = source;
     image.alt = item.name;
+    image.width = 1600;
+    image.height = 1000;
     dom.previewBody.replaceChildren(image);
     return;
   }
@@ -1729,6 +1736,8 @@ function loadImagePreview(item, source, token) {
     const image = document.createElement("img");
     image.alt = item.name;
     image.decoding = "async";
+    image.width = 1600;
+    image.height = 1000;
     image.addEventListener(
       "error",
       () => {
@@ -1812,7 +1821,7 @@ function renderNativeVideo(item, token) {
       fallback.appendChild(
         make("p", "", "This video could not be played in the browser. Download it to watch it."),
       );
-      const link = make("a", "button", "Download");
+      const link = make("a", "btn btn--filled", "Download");
       link.href = `/api/files/${encodeURIComponent(item.id)}/download`;
       fallback.appendChild(link);
       dom.previewBody.replaceChildren(fallback);
@@ -1975,7 +1984,7 @@ function openPreview(item) {
     const fallback = make("div", "preview-fallback");
     fallback.appendChild(iconEl(iconFor(item)));
     fallback.appendChild(make("p", "", "No in-browser preview for this file type."));
-    const link = make("a", "button", "Download");
+    const link = make("a", "btn btn--filled", "Download");
     link.href = `/api/files/${encodeURIComponent(item.id)}/download`;
     fallback.appendChild(link);
     dom.previewBody.appendChild(fallback);
@@ -2106,7 +2115,7 @@ dom.fileArea.addEventListener("click", (event) => {
 
 dom.fileArea.addEventListener("dblclick", (event) => {
   if (coarsePointer) return;
-  if (event.target.closest("button, input, .file-check")) return;
+  if (event.target.closest("button:not(.file-open), input, .file-check")) return;
   const card = event.target.closest(".file-card");
   if (card) activateItem(itemFromCard(card));
 });
@@ -2143,7 +2152,8 @@ dom.fileArea.addEventListener("keydown", (event) => {
     const cards = Array.from(dom.fileArea.querySelectorAll(".file-card"));
     const index = cards.indexOf(card);
     const next = cards[index + (event.key === "ArrowDown" ? 1 : -1)];
-    if (next) next.focus();
+    const nextOpen = next ? next.querySelector(".file-open") : null;
+    if (nextOpen) nextOpen.focus();
   }
 });
 

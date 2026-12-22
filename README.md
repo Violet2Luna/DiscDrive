@@ -1,28 +1,123 @@
-# DiscDrive
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/brand/logo-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="assets/readme/brand/logo-light.svg">
+    <img src="assets/readme/brand/logo-light.svg" width="72" height="72" alt="">
+  </picture>
+</p>
 
-A small, self-hosted drive that uses Discord as its storage backend. Browse,
-upload, preview, move and delete files from a Google Drive-style Material Design
-web UI, or use the `ddrive` command line to sync folders. Metadata lives in
-SQLite; the bytes live in Discord channels as chunked attachments.
+<h1 align="center">DiscDrive</h1>
 
-[Español](README.es.md) · [API docs](http://localhost:3000/api/docs)
+<p align="center">A small, self-hosted drive that uses Discord as its storage backend. Browse, upload, preview, move and delete files from a Google Drive-style Material Design web UI, or use the <code>ddrive</code> command line to sync folders. Metadata lives in SQLite; the bytes live in Discord channels as chunked attachments.</p>
 
-## What it does
+<p align="center">
+  <a href="README.es.md">Español</a> · <a href="http://localhost:3000/api/docs">API docs</a>
+</p>
 
-| Area | Features |
-| --- | --- |
-| **Files** | Upload, download, rename, move and delete files and folders. Virtual folder tree, recursive operations. |
-| **Browse** | Grid and list views, breadcrumbs, sorting by name, date, size or type. Responsive on phones, tablets and desktops. |
-| **Find** | Server-side search across the whole drive, with the parent path shown for each result. |
-| **Review** | In-browser previews for images (JPEG XL with an automatic JPG fallback), video with audio-track and subtitle switching (Video.js 10 + server-side FFmpeg remuxing, with direct playback fallback), audio, PDF and text/code. HTTP range requests for media seeking. |
-| **Organise** | Multi-select, drag and drop to move items between folders, drag files from the desktop to upload. |
-| **Manage** | Storage statistics, per-channel usage, soft quota, upload progress and ZIP downloads of folders or selections. |
-| **Theme** | Material light/dark theme, following the device preference unless overridden. |
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/showcase-dark.png">
+    <img src="assets/readme/showcase-light.png" width="100%" alt="DiscDrive web UI with sample files in light and dark themes">
+  </picture>
+</p>
+
+## <picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/sections/features-dark.svg"><img src="assets/readme/sections/features-light.svg" height="28" align="top" alt=""></picture> What it does
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <p>
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="assets/readme/features/files-dark.svg">
+          <img src="assets/readme/features/files-light.svg" width="56" height="56" alt="">
+        </picture>
+        <br><b>Files</b>
+      </p>
+      <p>Upload, download, rename, move and delete files and folders. Virtual folder tree with recursive operations.</p>
+    </td>
+    <td width="50%" valign="top">
+      <p>
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="assets/readme/features/browse-dark.svg">
+          <img src="assets/readme/features/browse-light.svg" width="56" height="56" alt="">
+        </picture>
+        <br><b>Browse</b>
+      </p>
+      <p>Grid and list views, breadcrumbs, sorting by name, date, size or type. Responsive on phones, tablets and desktops.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <p>
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="assets/readme/features/find-dark.svg">
+          <img src="assets/readme/features/find-light.svg" width="56" height="56" alt="">
+        </picture>
+        <br><b>Find</b>
+      </p>
+      <p>Server-side search across the whole drive, with the parent path shown for each result.</p>
+    </td>
+    <td width="50%" valign="top">
+      <p>
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="assets/readme/features/review-dark.svg">
+          <img src="assets/readme/features/review-light.svg" width="56" height="56" alt="">
+        </picture>
+        <br><b>Review</b>
+      </p>
+      <p>In-browser previews for images (JPEG XL with automatic JPG fallback), video with audio-track and subtitle switching (Video.js 10 and server-side FFmpeg remuxing, with direct playback fallback), audio, PDF and text/code. HTTP range requests keep media seeking fast.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <p>
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="assets/readme/features/organise-dark.svg">
+          <img src="assets/readme/features/organise-light.svg" width="56" height="56" alt="">
+        </picture>
+        <br><b>Organise</b>
+      </p>
+      <p>Multi-select, drag and drop to move items between folders, and drop files from the desktop to upload.</p>
+    </td>
+    <td width="50%" valign="top">
+      <p>
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="assets/readme/features/manage-dark.svg">
+          <img src="assets/readme/features/manage-light.svg" width="56" height="56" alt="">
+        </picture>
+        <br><b>Manage</b>
+      </p>
+      <p>Storage statistics, per-channel usage, soft quota, upload progress and ZIP downloads of folders or selections.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <p>
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="assets/readme/features/theme-dark.svg">
+          <img src="assets/readme/features/theme-light.svg" width="56" height="56" alt="">
+        </picture>
+        <br><b>Theme</b>
+      </p>
+      <p>Material 3 light and dark palettes generated from a seed, following the device preference unless overridden.</p>
+    </td>
+    <td width="50%" valign="top">
+      <p>
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="assets/readme/features/cli-dark.svg">
+          <img src="assets/readme/features/cli-light.svg" width="56" height="56" alt="">
+        </picture>
+        <br><b>Command line</b>
+      </p>
+      <p>The <code>ddrive</code> CLI syncs folders, searches, moves and removes items over the server API with Rich progress output.</p>
+    </td>
+  </tr>
+</table>
 
 DiscDrive is intentionally small: one FastAPI process, one SQLite file, no
 worker queue, no ORM and no frontend build step.
 
-## How it works
+## <picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/sections/how-it-works-dark.svg"><img src="assets/readme/sections/how-it-works-light.svg" height="28" align="top" alt=""></picture> How it works
 
 1. The UI (or CLI) sends a file to the FastAPI server.
 2. The server splits it into chunks (20 MB by default), encrypts each chunk and
@@ -48,20 +143,24 @@ worker queue, no ORM and no frontend build step.
    the bot to a "Playing …" activity with the active upload count and progress,
    then returns to its Watching activity when idle.
 
-## Stack
+## <picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/sections/stack-dark.svg"><img src="assets/readme/sections/stack-light.svg" height="28" align="top" alt=""></picture> Stack
 
 - Python 3.11+ with FastAPI and Uvicorn
 - SQLite through `aiosqlite` (WAL mode), no migrations
 - `httpx` for the Discord REST API and the CLI HTTP client
 - Rich for CLI colors, tables and progress bars
 - Vanilla HTML, CSS and ES modules
-- [Beercss](https://www.jsdelivr.com/package/npm/beercss), Material Symbols and
-  [Video.js 10](https://videojs.org/) from a CDN, plus a small project stylesheet
+- Material 3 colour tokens generated from a seed by `tools/scheme.mjs`
+  (`src/discdrive/static/tokens.css` and `palette.json`); README icons are
+  generated from the same palette with `tools/make-feature-icon.mjs`
+- Google Sans Flex, Material Symbols Rounded and
+  [Video.js 10](https://videojs.org/) from a CDN, plus project stylesheets
+- Light and dark showcase screenshots and SVG icons in `assets/readme/`
 - FFmpeg/ffprobe on the server for HLS video previews (bundled in the Docker
   image; optional for local installs, which fall back to direct playback)
 - `uv` for dependencies; `pytest` and `ruff` for checks
 
-## Discord setup
+## <picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/sections/discord-dark.svg"><img src="assets/readme/sections/discord-light.svg" height="28" align="top" alt=""></picture> Discord setup
 
 You need a Discord server where you can create webhooks.
 
@@ -85,7 +184,7 @@ Without a bot token DiscDrive still works, but Discord attachment URLs are
 signed and expire, so older files may stop downloading, and deleting a file
 leaves its chunks in Discord.
 
-## Quick start
+## <picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/sections/quick-start-dark.svg"><img src="assets/readme/sections/quick-start-light.svg" height="28" align="top" alt=""></picture> Quick start
 
 ```bash
 git clone https://github.com/Violet2Luna/DiscDrive.git
@@ -112,7 +211,7 @@ uv run ruff check src tests app.py
 uv run pytest
 ```
 
-## Configuration
+## <picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/sections/configuration-dark.svg"><img src="assets/readme/sections/configuration-light.svg" height="28" align="top" alt=""></picture> Configuration
 
 All settings are environment variables and can also be placed in `.env`.
 
@@ -147,7 +246,7 @@ All settings are environment variables and can also be placed in `.env`.
 `QUOTA_GB` and `MAX_UPLOAD_MB` are soft checks inside DiscDrive; Discord itself
 does not enforce them.
 
-## Command line
+## <picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/sections/cli-dark.svg"><img src="assets/readme/sections/cli-light.svg" height="28" align="top" alt=""></picture> Command line
 
 The `ddrive` console script (and `python app.py`) talks to a running DiscDrive
 server over its HTTP API. That lets it target a local or remote instance, show
@@ -210,7 +309,7 @@ skipped. Existing remote files are replaced by default.
 The same commands work through the entry file, for example
 `python app.py up ./photos /backups/photos`.
 
-## Docker
+## <picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/sections/docker-dark.svg"><img src="assets/readme/sections/docker-light.svg" height="28" align="top" alt=""></picture> Docker
 
 ```bash
 cp .env.example .env
@@ -232,7 +331,7 @@ docker run --rm -p 3000:3000 --env-file .env -v discdrive-data:/data discdrive
 You can also install only with `docker run` if you prefer to keep `.env` on the
 host; `DATA_DIR` inside the container is always `/data`.
 
-## systemd
+## <picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/sections/systemd-dark.svg"><img src="assets/readme/sections/systemd-light.svg" height="28" align="top" alt=""></picture> systemd
 
 A unit file is included at [`discdrive.service`](discdrive.service). It assumes
 the app lives in `/opt/discdrive`, runs as a `discdrive` user and keeps data in
@@ -257,7 +356,7 @@ the filesystem. If you move the app, update `WorkingDirectory`, the paths and
 Put a TLS reverse proxy (Caddy, nginx, Traefik) in front before exposing the
 service to anything but a trusted LAN.
 
-## API
+## <picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/sections/api-dark.svg"><img src="assets/readme/sections/api-light.svg" height="28" align="top" alt=""></picture> API
 
 The UI uses the same JSON API that is documented at `/api/docs`:
 
@@ -283,10 +382,11 @@ When `AUTH` is set, every route except `/api/health` requires HTTP Basic auth.
 The browser handles the credentials prompt; the CLI uses `--auth USER:PASSWORD`
 or `DISCDRIVE_AUTH` (falling back to `AUTH` from `.env`).
 
-## Project layout
+## <picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/sections/layout-dark.svg"><img src="assets/readme/sections/layout-light.svg" height="28" align="top" alt=""></picture> Project layout
 
 ```
 app.py                    entry point for uvicorn and python app.py
+assets/readme/            README screenshots and generated light/dark SVG icons
 src/discdrive/
   __main__.py             python -m discdrive
   api.py                  REST endpoints
@@ -305,12 +405,17 @@ src/discdrive/
   utils.py                names, MIME types, ranges and formatting
   static/                 HTML shell, theme, CSS and ES-module frontend
 tests/                    unit and API tests
+tools/
+  scheme.mjs              Material 3 colour tokens from the seed
+  make-feature-icon.mjs   README icon builder (Material Symbols + M3 shapes)
+  make-readme-icons.sh    regenerates all README icons
+  readme-icons/           source Material Symbols Rounded glyphs
 ```
 
 Archive entries use a `<folder>/<path>` layout and unique top-level names
 when two selected items share a name.
 
-## Encryption
+## <picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/sections/encryption-dark.svg"><img src="assets/readme/sections/encryption-light.svg" height="28" align="top" alt=""></picture> Encryption
 
 DiscDrive encrypts file bytes and Discord attachment names before uploading
 them to Discord:
@@ -339,7 +444,7 @@ them to Discord:
   Discord attachments could corrupt downloads, and DiscDrive does not verify
   that decrypted bytes are intact.
 
-## Limits and warnings
+## <picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/sections/limits-dark.svg"><img src="assets/readme/sections/limits-light.svg" height="28" align="top" alt=""></picture> Limits and warnings
 
 - **Use HTTPS with `AUTH`.** HTTP Basic auth over plain HTTP exposes the
   password to anyone on the network path. DiscDrive does not terminate TLS
@@ -358,7 +463,7 @@ them to Discord:
   `discdrive.key` makes existing remote chunks unrecoverable.
 - **Webhook URLs are secrets.** Anyone with a webhook URL can post to that
   channel. Treat them like passwords and do not commit `.env`.
-- **The UI loads assets from CDNs.** Beercss, Material Symbols, Roboto and
+- **The UI loads assets from CDNs.** Google Fonts, Material Symbols and
   Video.js 10 come from jsDelivr/Google Fonts. If you need an offline or
   air-gapped deployment, vendor those assets and update `static/index.html` and
   the CSP in `middleware.py`.
@@ -374,6 +479,8 @@ them to Discord:
   deleted after the response. Large selections need free local disk space and
   can take a while because every chunk is fetched from Discord.
 
-## License
+## <picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/sections/license-dark.svg"><img src="assets/readme/sections/license-light.svg" height="28" align="top" alt=""></picture> License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). The README icons use glyphs from Material Symbols
+Rounded (Apache-2.0); see
+[assets/readme/LICENSE-material-symbols.txt](assets/readme/LICENSE-material-symbols.txt).

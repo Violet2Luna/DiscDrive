@@ -16,6 +16,9 @@ var/
 *.db-wal
 discdrive.key
 
+# Frontend token tooling
+node_modules/
+
 # Editors / OS
 .DS_Store
 .idea/

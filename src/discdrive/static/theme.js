@@ -3,6 +3,7 @@
 
   var KEY = "discdrive-theme";
   var media = window.matchMedia("(prefers-color-scheme: dark)");
+  var themeColors = { light: "#faf8ff", dark: "#121318" };
 
   function stored() {
     try {
@@ -12,13 +13,21 @@
     }
   }
 
+  function resolve(mode) {
+    return mode === "dark" || (mode !== "light" && media.matches) ? "dark" : "light";
+  }
+
   function apply(mode) {
-    var dark = mode === "dark" || (mode !== "light" && media.matches);
-    document.body.classList.toggle("dark", dark);
-    document.body.classList.toggle("light", !dark);
+    var root = document.documentElement;
+    if (mode === "auto") {
+      delete root.dataset.theme;
+    } else {
+      root.dataset.theme = mode;
+    }
+    var dark = resolve(mode) === "dark";
     var meta = document.querySelector('meta[name="theme-color"]');
     if (meta) {
-      meta.setAttribute("content", dark ? "#131314" : "#f8fafd");
+      meta.setAttribute("content", themeColors[dark ? "dark" : "light"]);
     }
   }
 
@@ -53,10 +62,10 @@
       apply(mode);
     },
     toggle: function () {
-      this.set(document.body.classList.contains("dark") ? "light" : "dark");
+      this.set(resolve(stored() || "auto") === "dark" ? "light" : "dark");
     },
     isDark: function () {
-      return document.body.classList.contains("dark");
+      return resolve(stored() || "auto") === "dark";
     },
   };
 })();

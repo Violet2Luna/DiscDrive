@@ -1,0 +1,11 @@
+{
+  "name": "discdrive-tools",
+  "private": true,
+  "scripts": {
+    "tokens": "node tools/scheme.mjs",
+    "readme:icons": "sh tools/make-readme-icons.sh"
+  },
+  "devDependencies": {
+    "@material/material-color-utilities": "0.3.0"
+  }
+}
