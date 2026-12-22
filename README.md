@@ -1,11 +1,26 @@
 # DiscDrive
 
-A small, self-hosted drive that uses Discord as its storage backend. Browse,
-upload, preview, move and delete files from a Google Drive-style Material Design
-web UI, or use the `ddrive` command line to sync folders. Metadata lives in
-SQLite; the bytes live in Discord channels as chunked attachments.
+Self-hosted drive that stores encrypted file chunks in Discord channels behind a web UI and CLI.
 
-[Español](README.es.md) · [API docs](http://localhost:3000/api/docs)
+English | [Español](README.es.md)
+
+![DiscDrive web UI showing My Drive with four sample folders and a storage panel](docs/assets/screenshot-main.png)
+
+## Contents
+
+- [What it does](#what-it-does)
+- [Stack](#stack)
+- [Requirements](#requirements)
+- [Installation](#installation)
+- [Usage](#usage)
+- [Configuration](#configuration)
+- [How it works](#how-it-works)
+- [Project layout](#project-layout)
+- [Limitations and responsible use](#limitations-and-responsible-use)
+- [AI notice](#ai-notice)
+- [Disclaimer](#disclaimer)
+- [Status](#status)
+- [License](#license)
 
 ## What it does
 
@@ -22,32 +37,6 @@ SQLite; the bytes live in Discord channels as chunked attachments.
 DiscDrive is intentionally small: one FastAPI process, one SQLite file, no
 worker queue, no ORM and no frontend build step.
 
-## How it works
-
-1. The UI (or CLI) sends a file to the FastAPI server.
-2. The server splits it into chunks (20 MB by default), encrypts each chunk and
-   its attachment filename, and uploads them through your Discord webhooks. The
-   browser-to-server transfer, the split/encrypt step and the server-to-Discord
-   upload are separate phases: once the file reaches the server, closing or
-   reloading the tab does not stop it. A single progress bar tracks those three
-   phases with a 1/3, 2/3, 3/3 counter, resetting for each one, and a reloaded
-   page resumes the server work.
-3. SQLite stores the virtual tree and a row per chunk with its channel, message
-   and attachment URL.
-4. Downloads are streamed chunk by chunk from the Discord CDN and decrypted on
-   the fly. HTTP ranges are mapped onto the relevant chunks, so video and audio
-   seeking work.
-5. For video previews, FFmpeg (when installed) remuxes the file once into a
-   cached HLS stream with one separate audio rendition per audio track and
-   WebVTT subtitles for text subtitle tracks. Video.js in the browser switches
-   between them; without FFmpeg or for unsupported files the UI uses direct
-   playback, and the cache is evicted least-recently-used past `MEDIA_CACHE_MB`.
-6. If a bot token is configured, expired signed attachment URLs are refreshed,
-   Discord messages are deleted when files are removed, and the gateway
-   connection keeps the bot online. While uploads run, that connection switches
-   the bot to a "Playing …" activity with the active upload count and progress,
-   then returns to its Watching activity when idle.
-
 ## Stack
 
 - Python 3.11+ with FastAPI and Uvicorn
@@ -61,31 +50,14 @@ worker queue, no ORM and no frontend build step.
   image; optional for local installs, which fall back to direct playback)
 - `uv` for dependencies; `pytest` and `ruff` for checks
 
-## Discord setup
+## Requirements
 
-You need a Discord server where you can create webhooks.
+- Python 3.11+ and `uv`, or Docker and Docker Compose
+- A Discord server where you can create webhooks
+- Optional: FFmpeg and ffprobe on the server for HLS video previews (included in the Docker image)
+- No external database is required; SQLite and the encryption key are created under `DATA_DIR`
 
-1. Create one or more text channels. More channels spread the chunks and let
-   uploads run in parallel.
-2. In each channel: **Edit channel → Integrations → Webhooks → New Webhook**,
-   then copy the webhook URL.
-3. Put the URLs in `.env`, separated by commas:
-
-   ```env
-   DISCORD_WEBHOOKS=https://discord.com/api/webhooks/123/abc,https://discord.com/api/webhooks/456/def
-   ```
-
-4. **Strongly recommended:** create a bot, invite it to the server and give it
-   **View Channels**, **Read Message History** and **Manage Messages** in those
-   channels. Put its token in `DISCORD_BOT_TOKEN`. The bot lets DiscDrive
-   refresh expired attachment URLs and delete messages when files are deleted.
-   Message content intent is not needed.
-
-Without a bot token DiscDrive still works, but Discord attachment URLs are
-signed and expire, so older files may stop downloading, and deleting a file
-leaves its chunks in Discord.
-
-## Quick start
+## Installation
 
 ```bash
 git clone https://github.com/Violet2Luna/DiscDrive.git
@@ -112,42 +84,56 @@ uv run ruff check src tests app.py
 uv run pytest
 ```
 
-## Configuration
+### Docker
 
-All settings are environment variables and can also be placed in `.env`.
+```bash
+cp .env.example .env
+# edit .env
+docker compose up --build
+```
 
-| Variable | Default | Description |
-| --- | --- | --- |
-| `DISCORD_WEBHOOKS` | empty | **Required.** Comma-separated webhook URLs. |
-| `DISCORD_BOT_TOKEN` | empty | Optional bot token for URL refresh and message deletion. |
-| `DISCORD_WEBHOOK_USERNAME` | empty | Name for webhook posts (empty: the bot's name). |
-| `DISCORD_WEBHOOK_AVATAR_URL` | empty | Avatar URL for webhooks (empty: the bot's avatar). |
-| `DISCORD_BOT_GATEWAY` | `true` | Keep the bot online over a gateway connection. |
-| `DISCORD_BOT_PRESENCE` | empty | Bot "Watching …" activity text when idle (empty: DiscDrive). |
-| `DISCORD_BOT_UPLOAD_PRESENCE` | `true` | While uploads are active, show them as the bot's "Playing …" activity (count and progress) over the gateway; restore the Watching text when idle. |
-| `HOST` | `0.0.0.0` | Bind address used by `python -m discdrive` and `app.py`. |
-| `PORT` | `3000` | HTTP port. |
-| `LOG_LEVEL` | `info` | `critical`, `error`, `warning`, `info`, `debug` or `trace`. |
-| `DATA_DIR` | `./var` | SQLite database, encryption key (`discdrive.key`) and temporary archive directory. |
-| `AUTH` | empty | Optional HTTP Basic auth as `user:password`. |
-| `DISCORD_CHUNK_MB` | `20` | Chunk size in MB (1–24). `20` is the safe default; larger values only work where the server allows a bigger upload. |
-| `DISCORD_UPLOADS_PER_WEBHOOK` | `2` | Chunks uploaded at the same time to each webhook (1–4). `2` measured 40–60% faster than `1`; higher values add RAM and rate-limit risk. |
-| `DISCORD_UPLOAD_CONCURRENCY` | `0` | Total chunks in flight across all webhooks; `0` means automatic (webhooks × `DISCORD_UPLOADS_PER_WEBHOOK`). Each in-flight chunk uses about `DISCORD_CHUNK_MB` of RAM. |
-| `DISCORD_TIMEOUT` | `120` | Discord HTTP timeout in seconds. |
-| `QUOTA_GB` | `0` | Soft quota in GB; `0` means unlimited. |
-| `MAX_UPLOAD_MB` | `0` | Per-file limit in MB; `0` means unlimited. |
-| `ARCHIVE_MAX_MB` | `4096` | Maximum size of a ZIP generated by the web UI. |
-| `MEDIA_CACHE_MB` | `2048` | Size limit for the cached HLS video previews in `DATA_DIR/media-cache`; `0` disables server-side preparation and uses direct playback. |
-| `MEDIA_TIMEOUT` | `1800` | Maximum time in seconds for FFmpeg/ffprobe work on one video. |
-| `FFMPEG_BIN` | `ffmpeg` | FFmpeg binary used for HLS video previews. |
-| `FFPROBE_BIN` | `ffprobe` | ffprobe binary used for inspecting media tracks. |
-| `DISCORD_API` | `https://discord.com/api/v10` | API base URL, for compatible proxies. |
-| `DELETE_ORPHANS` | `true` | Delete Discord messages when a file is removed; needs a bot token. |
+Open <http://localhost:3000>. The database and temporary files live in the
+`discdrive-data` volume, mounted at `/data`. Set `DISCDRIVE_PORT` to change the
+published host port.
 
-`QUOTA_GB` and `MAX_UPLOAD_MB` are soft checks inside DiscDrive; Discord itself
-does not enforce them.
+Without Compose:
 
-## Command line
+```bash
+docker build -t discdrive .
+docker run --rm -p 3000:3000 --env-file .env -v discdrive-data:/data discdrive
+```
+
+You can also install only with `docker run` if you prefer to keep `.env` on the
+host; `DATA_DIR` inside the container is always `/data`.
+
+### systemd
+
+A unit file is included at [`discdrive.service`](discdrive.service). It assumes
+the app lives in `/opt/discdrive`, runs as a `discdrive` user and keeps data in
+`/var/lib/discdrive`:
+
+```bash
+sudo useradd --system --home /opt/discdrive --shell /usr/sbin/nologin discdrive
+sudo install -d -o discdrive -g discdrive /opt/discdrive /var/lib/discdrive
+sudo rsync -a --exclude .venv --exclude var --exclude .env ./ /opt/discdrive/
+sudo cp .env /opt/discdrive/.env
+sudo chown discdrive:discdrive /opt/discdrive/.env
+sudo -u discdrive uv sync --project /opt/discdrive
+sudo cp discdrive.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now discdrive
+```
+
+The unit overrides `DATA_DIR` to `/var/lib/discdrive` and protects the rest of
+the filesystem. If you move the app, update `WorkingDirectory`, the paths and
+`ReadWritePaths`. Logs: `journalctl -u discdrive -f`.
+
+Put a TLS reverse proxy (Caddy, nginx, Traefik) in front before exposing the
+service to anything but a trusted LAN.
+
+## Usage
+
+### Command line
 
 The `ddrive` console script (and `python app.py`) talks to a running DiscDrive
 server over its HTTP API. That lets it target a local or remote instance, show
@@ -194,7 +180,7 @@ Useful flags:
 
 | Command | Flag | Meaning |
 | --- | --- | --- |
-| `up`, `down` | `-j N`, `--jobs N` | Concurrent files (1–16, default 2). |
+| `up`, `down` | `-j N`, `--jobs N` | Concurrent files (1-16, default 2). |
 | `up` | `--no-overwrite` | Skip files that already exist remotely. |
 | `up`, `down` | `--dry-run` | Print what would happen without transferring. |
 | `down` | `--no-overwrite` | Skip local files that already exist. |
@@ -210,54 +196,7 @@ skipped. Existing remote files are replaced by default.
 The same commands work through the entry file, for example
 `python app.py up ./photos /backups/photos`.
 
-## Docker
-
-```bash
-cp .env.example .env
-# edit .env
-docker compose up --build
-```
-
-Open <http://localhost:3000>. The database and temporary files live in the
-`discdrive-data` volume, mounted at `/data`. Set `DISCDRIVE_PORT` to change the
-published host port.
-
-Without Compose:
-
-```bash
-docker build -t discdrive .
-docker run --rm -p 3000:3000 --env-file .env -v discdrive-data:/data discdrive
-```
-
-You can also install only with `docker run` if you prefer to keep `.env` on the
-host; `DATA_DIR` inside the container is always `/data`.
-
-## systemd
-
-A unit file is included at [`discdrive.service`](discdrive.service). It assumes
-the app lives in `/opt/discdrive`, runs as a `discdrive` user and keeps data in
-`/var/lib/discdrive`:
-
-```bash
-sudo useradd --system --home /opt/discdrive --shell /usr/sbin/nologin discdrive
-sudo install -d -o discdrive -g discdrive /opt/discdrive /var/lib/discdrive
-sudo rsync -a --exclude .venv --exclude var --exclude .env ./ /opt/discdrive/
-sudo cp .env /opt/discdrive/.env
-sudo chown discdrive:discdrive /opt/discdrive/.env
-sudo -u discdrive uv sync --project /opt/discdrive
-sudo cp discdrive.service /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now discdrive
-```
-
-The unit overrides `DATA_DIR` to `/var/lib/discdrive` and protects the rest of
-the filesystem. If you move the app, update `WorkingDirectory`, the paths and
-`ReadWritePaths`. Logs: `journalctl -u discdrive -f`.
-
-Put a TLS reverse proxy (Caddy, nginx, Traefik) in front before exposing the
-service to anything but a trusted LAN.
-
-## API
+### API
 
 The UI uses the same JSON API that is documented at `/api/docs`:
 
@@ -283,34 +222,92 @@ When `AUTH` is set, every route except `/api/health` requires HTTP Basic auth.
 The browser handles the credentials prompt; the CLI uses `--auth USER:PASSWORD`
 or `DISCDRIVE_AUTH` (falling back to `AUTH` from `.env`).
 
-## Project layout
+## Configuration
 
-```
-app.py                    entry point for uvicorn and python app.py
-src/discdrive/
-  __main__.py             python -m discdrive
-  api.py                  REST endpoints
-  apiclient.py            HTTP client and path helpers for the CLI
-  cli.py                  Rich CLI: up/down/ls/mkdir/mv/rm/search/stats
-  config.py               environment settings
-  crypto.py               AES-256-CTR chunk and filename encryption
-  db.py                   SQLite schema and queries
-  discord.py              webhook uploads, bot refresh and deletion
-  errors.py               exceptions mapped to HTTP status codes
-  main.py                 FastAPI app, static files and error handlers
-  media.py                FFmpeg HLS/WebVTT preparation and preview cache
-  middleware.py           Basic auth and security headers
-  previews.py             JPEG XL conversion
-  storage.py              tree logic, chunking, streaming and ZIP archives
-  utils.py                names, MIME types, ranges and formatting
-  static/                 HTML shell, theme, CSS and ES-module frontend
-tests/                    unit and API tests
-```
+### Discord setup
 
-Archive entries use a `<folder>/<path>` layout and unique top-level names
-when two selected items share a name.
+You need a Discord server where you can create webhooks.
 
-## Encryption
+1. Create one or more text channels. More channels spread the chunks and let
+   uploads run in parallel.
+2. In each channel: **Edit channel → Integrations → Webhooks → New Webhook**,
+   then copy the webhook URL.
+3. Put the URLs in `.env`, separated by commas:
+
+   ```env
+   DISCORD_WEBHOOKS=https://discord.com/api/webhooks/123/abc,https://discord.com/api/webhooks/456/def
+   ```
+
+4. **Strongly recommended:** create a bot, invite it to the server and give it
+   **View Channels**, **Read Message History** and **Manage Messages** in those
+   channels. Put its token in `DISCORD_BOT_TOKEN`. The bot lets DiscDrive
+   refresh expired attachment URLs and delete messages when files are deleted.
+   Message content intent is not needed.
+
+Without a bot token DiscDrive still works, but Discord attachment URLs are
+signed and expire, so older files may stop downloading, and deleting a file
+leaves its chunks in Discord.
+
+All settings are environment variables and can also be placed in `.env`.
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `DISCORD_WEBHOOKS` | empty | **Required.** Comma-separated webhook URLs. |
+| `DISCORD_BOT_TOKEN` | empty | Optional bot token for URL refresh and message deletion. |
+| `DISCORD_WEBHOOK_USERNAME` | empty | Name for webhook posts (empty: the bot's name). |
+| `DISCORD_WEBHOOK_AVATAR_URL` | empty | Avatar URL for webhooks (empty: the bot's avatar). |
+| `DISCORD_BOT_GATEWAY` | `true` | Keep the bot online over a gateway connection. |
+| `DISCORD_BOT_PRESENCE` | empty | Bot "Watching …" activity text when idle (empty: DiscDrive). |
+| `DISCORD_BOT_UPLOAD_PRESENCE` | `true` | While uploads are active, show them as the bot's "Playing …" activity (count and progress) over the gateway; restore the Watching text when idle. |
+| `HOST` | `0.0.0.0` | Bind address used by `python -m discdrive` and `app.py`. |
+| `PORT` | `3000` | HTTP port. |
+| `LOG_LEVEL` | `info` | `critical`, `error`, `warning`, `info`, `debug` or `trace`. |
+| `DATA_DIR` | `./var` | SQLite database, encryption key (`discdrive.key`) and temporary archive directory. |
+| `AUTH` | empty | Optional HTTP Basic auth as `user:password`. |
+| `DISCORD_CHUNK_MB` | `20` | Chunk size in MB (1-24). `20` is the safe default; larger values only work where the server allows a bigger upload. |
+| `DISCORD_UPLOADS_PER_WEBHOOK` | `2` | Chunks uploaded at the same time to each webhook (1-4). `2` measured 40-60% faster than `1`; higher values add RAM and rate-limit risk. |
+| `DISCORD_UPLOAD_CONCURRENCY` | `0` | Total chunks in flight across all webhooks; `0` means automatic (webhooks × `DISCORD_UPLOADS_PER_WEBHOOK`). Each in-flight chunk uses about `DISCORD_CHUNK_MB` of RAM. |
+| `DISCORD_TIMEOUT` | `120` | Discord HTTP timeout in seconds. |
+| `QUOTA_GB` | `0` | Soft quota in GB; `0` means unlimited. |
+| `MAX_UPLOAD_MB` | `0` | Per-file limit in MB; `0` means unlimited. |
+| `ARCHIVE_MAX_MB` | `4096` | Maximum size of a ZIP generated by the web UI. |
+| `MEDIA_CACHE_MB` | `2048` | Size limit for the cached HLS video previews in `DATA_DIR/media-cache`; `0` disables server-side preparation and uses direct playback. |
+| `MEDIA_TIMEOUT` | `1800` | Maximum time in seconds for FFmpeg/ffprobe work on one video. |
+| `FFMPEG_BIN` | `ffmpeg` | FFmpeg binary used for HLS video previews. |
+| `FFPROBE_BIN` | `ffprobe` | ffprobe binary used for inspecting media tracks. |
+| `DISCORD_API` | `https://discord.com/api/v10` | API base URL, for compatible proxies. |
+| `DELETE_ORPHANS` | `true` | Delete Discord messages when a file is removed; needs a bot token. |
+
+`QUOTA_GB` and `MAX_UPLOAD_MB` are soft checks inside DiscDrive; Discord itself
+does not enforce them.
+
+## How it works
+
+1. The UI (or CLI) sends a file to the FastAPI server.
+2. The server splits it into chunks (20 MB by default), encrypts each chunk and
+   its attachment filename, and uploads them through your Discord webhooks. The
+   browser-to-server transfer, the split/encrypt step and the server-to-Discord
+   upload are separate phases: once the file reaches the server, closing or
+   reloading the tab does not stop it. A single progress bar tracks those three
+   phases with a 1/3, 2/3, 3/3 counter, resetting for each one, and a reloaded
+   page resumes the server work.
+3. SQLite stores the virtual tree and a row per chunk with its channel, message
+   and attachment URL.
+4. Downloads are streamed chunk by chunk from the Discord CDN and decrypted on
+   the fly. HTTP ranges are mapped onto the relevant chunks, so video and audio
+   seeking work.
+5. For video previews, FFmpeg (when installed) remuxes the file once into a
+   cached HLS stream with one separate audio rendition per audio track and
+   WebVTT subtitles for text subtitle tracks. Video.js in the browser switches
+   between them; without FFmpeg or for unsupported files the UI uses direct
+   playback, and the cache is evicted least-recently-used past `MEDIA_CACHE_MB`.
+6. If a bot token is configured, expired signed attachment URLs are refreshed,
+   Discord messages are deleted when files are removed, and the gateway
+   connection keeps the bot online. While uploads run, that connection switches
+   the bot to a "Playing …" activity with the active upload count and progress,
+   then returns to its Watching activity when idle.
+
+### Encryption
 
 DiscDrive encrypts file bytes and Discord attachment names before uploading
 them to Discord:
@@ -339,7 +336,35 @@ them to Discord:
   Discord attachments could corrupt downloads, and DiscDrive does not verify
   that decrypted bytes are intact.
 
-## Limits and warnings
+## Project layout
+
+```text
+app.py                    entry point for uvicorn and python app.py
+src/discdrive/
+  __main__.py             python -m discdrive
+  api.py                  REST endpoints
+  apiclient.py            HTTP client and path helpers for the CLI
+  cli.py                  Rich CLI: up/down/ls/mkdir/mv/rm/search/stats
+  config.py               environment settings
+  crypto.py               AES-256-CTR chunk and filename encryption
+  db.py                   SQLite schema and queries
+  discord.py              webhook uploads, bot refresh and deletion
+  errors.py               exceptions mapped to HTTP status codes
+  main.py                 FastAPI app, static files and error handlers
+  media.py                FFmpeg HLS/WebVTT preparation and preview cache
+  middleware.py           Basic auth and security headers
+  previews.py             JPEG XL conversion
+  storage.py              tree logic, chunking, streaming and ZIP archives
+  utils.py                names, MIME types, ranges and formatting
+  static/                 HTML shell, theme, CSS and ES-module frontend
+tests/                    unit and API tests
+docs/assets/screenshot-main.png  # web UI screenshot used in this README
+```
+
+Archive entries use a `<folder>/<path>` layout and unique top-level names
+when two selected items share a name.
+
+## Limitations and responsible use
 
 - **Use HTTPS with `AUTH`.** HTTP Basic auth over plain HTTP exposes the
   password to anyone on the network path. DiscDrive does not terminate TLS
@@ -373,6 +398,18 @@ them to Discord:
 - **ZIP archives are temporary.** They are written to `DATA_DIR/tmp` and
   deleted after the response. Large selections need free local disk space and
   can take a while because every chunk is fetched from Discord.
+
+## AI notice
+
+This project was "vibe coded" with the help of generative AI tools (large language models / AI coding agents). The code may contain bugs, inefficiencies, or security issues. It has not been professionally audited. Review the code before running it and use it at your own risk.
+
+## Disclaimer
+
+This tool is provided for personal, educational, and research purposes only. The author does not condone or encourage copyright infringement, violating the Terms of Service of any website or platform, unauthorized access to systems or data, or any illegal activity. You are solely responsible for how you use this software and for complying with all applicable laws and the terms of any service you interact with. Only use it on content, accounts, and systems you own or have explicit permission to use. The software is provided "as is", without warranty of any kind, and the author accepts no liability for misuse or damages.
+
+## Status
+
+Personal / experimental project. No warranties. No support.
 
 ## License
 
