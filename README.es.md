@@ -153,7 +153,7 @@ de trabajadores, sin ORM y sin paso de compilación del frontend.
 
 ## Requisitos
 
-- Python 3.11+ y `uv`, o Docker y Docker Compose
+- Python 3.11+ y `uv`, o Docker
 - Un servidor de Discord donde puedas crear webhooks
 - Opcional: FFmpeg y ffprobe en el servidor para las vistas previas HLS (incluidos en la imagen Docker)
 - No hace falta una base de datos externa; SQLite y la clave de cifrado se crean en `DATA_DIR`
@@ -164,7 +164,7 @@ de trabajadores, sin ORM y sin paso de compilación del frontend.
 git clone https://github.com/Violet2Luna/DiscDrive.git
 cd DiscDrive
 uv sync
-uv run python -m discdrive
+uv run python app.py
 ```
 
 Abre <http://localhost:3000>. En el primer arranque:
@@ -190,12 +190,6 @@ cp .env.example .env
 
 La documentación de la API está en <http://localhost:3000/api/docs>.
 
-Para desarrollo con recarga automática:
-
-```bash
-uv run uvicorn app:app --reload --port 3000
-```
-
 Comprobaciones:
 
 ```bash
@@ -208,19 +202,13 @@ uv run pytest
 ```bash
 cp .env.example .env
 # edita .env
-docker compose up --build
-```
-
-Abre <http://localhost:3000>. La base de datos y los archivos temporales viven
-en el volumen `discdrive-data`, montado en `/data`. Define `DISCDRIVE_PORT` para
-cambiar el puerto publicado en el host.
-
-Sin Compose:
-
-```bash
 docker build -t discdrive .
 docker run --rm -p 3000:3000 --env-file .env -v discdrive-data:/data discdrive
 ```
+
+Abre <http://localhost:3000>. La base de datos y los archivos temporales viven
+en el volumen `discdrive-data`, montado en `/data` (`DATA_DIR` dentro del
+contenedor es siempre `/data`).
 
 ### <picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/sections/systemd-dark.svg"><img src="assets/readme/sections/systemd-light.svg" height="22" align="top" alt=""></picture> systemd
 
@@ -379,7 +367,7 @@ Todo se configura con variables de entorno, también desde `.env`.
 | `DISCORD_BOT_GATEWAY` | `true` | Mantener al bot online con una conexión de gateway. |
 | `DISCORD_BOT_PRESENCE` | vacío | Texto de actividad «Watching …» del bot cuando está inactivo (vacío: DiscDrive). |
 | `DISCORD_BOT_UPLOAD_PRESENCE` | `true` | Mientras hay subidas activas, las muestra como actividad «Playing …» del bot (cantidad y progreso) por el gateway; al terminar restaura el texto Watching. |
-| `HOST` | `0.0.0.0` | Dirección de escucha de `python -m discdrive` y `app.py`. |
+| `HOST` | `0.0.0.0` | Dirección de escucha de `app.py`. |
 | `PORT` | `3000` | Puerto HTTP. |
 | `LOG_LEVEL` | `info` | `critical`, `error`, `warning`, `info`, `debug` o `trace`. |
 | `DATA_DIR` | `./var` | Base de datos SQLite, clave de cifrado (`discdrive.key`) y directorio temporal de archivos ZIP. |

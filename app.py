@@ -2,7 +2,7 @@
 
 Run the web server:
 
-    uv run uvicorn app:app --host 0.0.0.0 --port 3000
+    python app.py
 
 Run the CLI (same file, for convenience). It talks to a running server:
 
