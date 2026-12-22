@@ -478,10 +478,13 @@ async def _poll_uploads(
         }
         for upload_id, state in list(active_states.items()):
             info = infos.get(upload_id)
-            if info is None or state.phase == "send":
+            if info is None:
                 continue
             status = info.get("status")
             if status not in {"uploading", "done", "error"}:
+                continue
+            stage = str(info.get("stage") or "")
+            if state.phase == "send" and status == "uploading" and stage != "discord":
                 continue
             if status == "error":
                 state.phase = "error"

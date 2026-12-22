@@ -300,6 +300,63 @@ async def upload(
     return {"node": node}
 
 
+@router.post(
+    "/upload/raw",
+    status_code=201,
+    summary="Stream-upload one file without multipart buffering",
+)
+async def upload_raw(
+    request: Request,
+    name: str = Query(..., min_length=1, max_length=255),
+    parent_id: str = Query(ROOT_ID),
+    overwrite: bool = Query(False),
+    upload_id: str = Query(""),
+    storage: StorageService = Depends(get_storage),
+) -> dict[str, object]:
+    if not storage.settings.configured:
+        raise BadRequest(
+            "No Discord webhooks are configured. "
+            "Complete setup in the web UI or edit .env and restart."
+        )
+
+    raw_length = request.headers.get("content-length")
+    file_size: int | None = None
+    if raw_length is not None:
+        try:
+            parsed = int(raw_length)
+            if parsed >= 0:
+                file_size = parsed
+        except ValueError:
+            file_size = None
+
+    track_id = upload_id or None
+    if track_id:
+        storage.begin_upload_progress(
+            track_id,
+            file_size,
+            name=name,
+            parent_id=parent_id,
+        )
+
+    try:
+        task = await storage.spool_and_start_upload(
+            parent_id,
+            name,
+            file_size,
+            request.stream(),
+            overwrite=overwrite,
+            upload_id=track_id,
+        )
+    except Exception as exc:
+        if track_id:
+            storage.finish_upload_progress(track_id, "error", str(getattr(exc, "message", exc)))
+        raise
+
+    node = await asyncio.shield(task)
+    logger.info("Uploaded %r (%s bytes)", node["name"], node["size"])
+    return {"node": node}
+
+
 async def _download_response(
     request: Request,
     node_id: str,

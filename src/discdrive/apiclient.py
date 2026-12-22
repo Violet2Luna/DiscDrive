@@ -352,15 +352,32 @@ class ApiClient:
     ) -> dict[str, Any]:
         filename = name or path.name
         reader = TrackingReader(path, on_read=on_read, on_eof=on_eof)
-        data = {
+        params = {
             "parent_id": parent_id,
+            "name": filename,
             "overwrite": "true" if overwrite else "false",
             "upload_id": upload_id,
         }
-        files = {"file": (filename, reader)}
+        headers = {
+            "Content-Type": "application/octet-stream",
+            "Content-Length": str(reader.size),
+        }
+
+        async def body() -> AsyncIterator[bytes]:
+            while True:
+                chunk = reader.read(1024 * 1024)
+                if not chunk:
+                    break
+                yield chunk
+
         try:
             payload = await self._json(
-                "POST", "/api/upload", data=data, files=files, timeout=_UPLOAD_TIMEOUT
+                "POST",
+                "/api/upload/raw",
+                params=params,
+                headers=headers,
+                content=body(),
+                timeout=_UPLOAD_TIMEOUT,
             )
         finally:
             reader.close()

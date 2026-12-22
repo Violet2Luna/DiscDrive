@@ -160,6 +160,38 @@ def test_upload_progress_reports_discord_confirmed_bytes(tmp_path):
         assert body["percent"] == 100.0
 
 
+def test_raw_upload_streams_without_multipart(tmp_path):
+    settings = make_settings(tmp_path)
+    app = create_app(settings)
+    with TestClient(app) as client:
+        app.state.discord = FakeDiscord()
+        app.state.storage.discord = app.state.discord
+
+        payload = b"streaming upload payload!" * 100
+        response = client.post(
+            "/api/upload/raw",
+            params={"name": "stream.bin", "parent_id": "root", "upload_id": "raw-1"},
+            headers={"Content-Type": "application/octet-stream"},
+            content=payload,
+        )
+        assert response.status_code == 201
+        node = response.json()["node"]
+        assert node["name"] == "stream.bin"
+        assert node["size"] == len(payload)
+
+        downloaded = client.get(f"/api/files/{node['id']}/download")
+        assert downloaded.status_code == 200
+        assert downloaded.content == payload
+
+        progress = client.get("/api/uploads/raw-1/progress")
+        assert progress.status_code == 200
+        body = progress.json()
+        assert body["status"] == "done"
+        assert body["discord_bytes"] == len(payload)
+        assert body["percent"] == 100.0
+        assert list((tmp_path / "data" / "tmp").iterdir()) == []
+
+
 def test_uploads_registry_lists_recent_uploads_for_resume(tmp_path):
     settings = make_settings(tmp_path)
     app = create_app(settings)

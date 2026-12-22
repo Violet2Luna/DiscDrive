@@ -6,7 +6,6 @@ import asyncio
 import logging
 import math
 import os
-import shutil
 import tempfile
 import time
 import uuid
@@ -56,6 +55,7 @@ class StorageService:
         self.db_created = False
         self._hook_cursor = 0
         self._upload_progress: dict[str, dict[str, Any]] = {}
+        self._background_tasks: set[asyncio.Task[Any]] = set()
         try:
             import inspect
 
@@ -470,12 +470,12 @@ class StorageService:
         file_id = uuid.uuid4().hex
         results: list[dict[str, Any]] = []
         pending: set[asyncio.Task[dict[str, Any]]] = set()
-        staged: list[tuple[Path, str, int]] = []
         buffer = bytearray()
         index = 0
         total = 0
         processed = 0
         uploaded = 0
+        concurrency = self.settings.effective_upload_concurrency
 
         progress_entry: dict[str, Any] | None = None
         if upload_id:
@@ -491,7 +491,7 @@ class StorageService:
             if progress_entry is None:
                 return
             progress_entry["processing_bytes"] = processed
-            progress_entry["chunks_prepared"] = len(staged)
+            progress_entry["chunks_prepared"] = index
             progress_entry["processing_percent"] = (
                 round(min(100.0, processed * 100.0 / size), 1) if size else 0.0
             )
@@ -524,15 +524,18 @@ class StorageService:
             if first_error is not None:
                 raise first_error
 
-        tmp_root = self.settings.data_dir / "tmp"
-        tmp_root.mkdir(parents=True, exist_ok=True)
-        staging_dir = Path(
-            tempfile.mkdtemp(prefix="discdrive-upload-", dir=tmp_root)
-        )
         cipher = self._get_cipher()
 
-        async def stage(part: bytes) -> None:
+        async def dispatch(part: bytes) -> None:
             nonlocal index, processed
+            while len(pending) >= concurrency:
+                done, still_pending = await asyncio.wait(
+                    pending, return_when=asyncio.FIRST_COMPLETED
+                )
+                pending.clear()
+                pending.update(still_pending)
+                await collect(done)
+
             current_index = index
             filename = cipher.chunk_filename(
                 file_id,
@@ -541,12 +544,25 @@ class StorageService:
                 total_chunks if total_chunks is not None else 2,
             )
             encrypted = cipher.encrypt_chunk(file_id, current_index, part)
-            path = staging_dir / f"{current_index:08d}.chunk"
-            await asyncio.to_thread(path.write_bytes, encrypted)
-            staged.append((path, filename, current_index))
-            processed += len(part)
             index += 1
+            processed += len(part)
             sync_processing()
+            if progress_entry is not None and progress_entry["stage"] != "discord":
+                progress_entry["stage"] = "discord"
+                progress_entry["_touched"] = time.monotonic()
+
+            webhook = self._pick_webhook()
+            pending.add(
+                asyncio.create_task(
+                    self._dispatch_chunk(
+                        encrypted,
+                        filename,
+                        total_chunks=total_chunks or max(index, 1),
+                        index=current_index,
+                        webhook=webhook,
+                    )
+                )
+            )
 
         try:
             async for data in chunks:
@@ -566,10 +582,11 @@ class StorageService:
                 while len(buffer) >= chunk_size:
                     part = bytes(buffer[:chunk_size])
                     del buffer[:chunk_size]
-                    await stage(part)
+                    await dispatch(part)
 
             if buffer:
-                await stage(bytes(buffer))
+                await dispatch(bytes(buffer))
+                buffer.clear()
 
             if size is not None and total != size:
                 raise BadRequest(
@@ -582,36 +599,10 @@ class StorageService:
                 progress_entry["stage"] = "discord"
                 progress_entry["processing_bytes"] = total
                 progress_entry["processing_percent"] = 100.0
-                progress_entry["chunks_prepared"] = len(staged)
+                progress_entry["chunks_prepared"] = index
                 if not progress_entry["chunks_total"]:
-                    progress_entry["chunks_total"] = len(staged)
+                    progress_entry["chunks_total"] = index
                 progress_entry["_touched"] = time.monotonic()
-
-            # Total chunks in flight, sized as webhooks x chunks-per-webhook
-            # so every webhook slot is filled. Chunks were fully split and
-            # encrypted above; this phase only streams them to Discord.
-            concurrency = self.settings.effective_upload_concurrency
-            for path, filename, current_index in staged:
-                while len(pending) >= concurrency:
-                    done, still_pending = await asyncio.wait(
-                        pending, return_when=asyncio.FIRST_COMPLETED
-                    )
-                    pending.clear()
-                    pending.update(still_pending)
-                    await collect(done)
-                encrypted = await asyncio.to_thread(path.read_bytes)
-                webhook = self._pick_webhook()
-                pending.add(
-                    asyncio.create_task(
-                        self._dispatch_chunk(
-                            encrypted,
-                            filename,
-                            total_chunks=total_chunks or len(staged),
-                            index=current_index,
-                            webhook=webhook,
-                        )
-                    )
-                )
 
             while pending:
                 done, pending = await asyncio.wait(
@@ -636,8 +627,6 @@ class StorageService:
                     upload_id or "", "error", str(getattr(exc, "message", exc))
                 )
             raise
-        finally:
-            await asyncio.to_thread(shutil.rmtree, staging_dir, True)
 
         results.sort(key=lambda chunk: chunk["idx"])
         try:
@@ -667,6 +656,7 @@ class StorageService:
         *,
         name: str | None = None,
         overwrite: bool = False,
+        upload_id: str | None = None,
         on_progress: ProgressCallback | None = None,
     ) -> dict[str, Any]:
         if not path.is_file():
@@ -690,8 +680,113 @@ class StorageService:
             size,
             read_chunks(),
             overwrite=overwrite,
+            upload_id=upload_id,
             on_progress=on_progress,
         )
+
+    async def spool_and_start_upload(
+        self,
+        parent_id: str,
+        name: str,
+        size: int | None,
+        chunks: AsyncIterator[bytes],
+        *,
+        overwrite: bool = False,
+        upload_id: str | None = None,
+    ) -> asyncio.Task[dict[str, Any]]:
+        """Spool an incoming upload stream to a single file in data_dir/tmp
+        (real disk, never /tmp tmpfs), then launch the Discord upload in a
+        background task that survives client disconnects."""
+        parent = await self._require_folder(parent_id)
+        clean = validate_name(name)
+
+        if size is not None:
+            if size <= 0:
+                raise BadRequest("Empty files are not supported")
+            if self.settings.max_upload_bytes and size > self.settings.max_upload_bytes:
+                raise PayloadTooLarge(
+                    f"File exceeds the {self.settings.max_upload_mb} MB limit"
+                )
+
+        existing = await self.db.get_child(parent["id"], clean)
+        if existing and not (overwrite and existing["kind"] == "file"):
+            raise Conflict(f"An item named {clean!r} already exists here")
+
+        used = await self.db.total_file_bytes()
+        if existing and overwrite and existing["kind"] == "file":
+            used -= int(existing["size"])
+        if (
+            size is not None
+            and self.settings.quota_bytes
+            and used + size > self.settings.quota_bytes
+        ):
+            raise QuotaExceeded("The soft storage quota would be exceeded")
+
+        tmp_root = self.settings.data_dir / "tmp"
+        tmp_root.mkdir(parents=True, exist_ok=True)
+        fd, raw_name = tempfile.mkstemp(prefix="discdrive-raw-", suffix=".part", dir=tmp_root)
+        spool_path = Path(raw_name)
+        total = 0
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                async for data in chunks:
+                    if not data:
+                        continue
+                    total += len(data)
+                    if size is not None and total > size:
+                        raise BadRequest("The upload is larger than the declared size")
+                    if self.settings.max_upload_bytes and total > self.settings.max_upload_bytes:
+                        raise PayloadTooLarge(
+                            f"File exceeds the {self.settings.max_upload_mb} MB limit"
+                        )
+                    if self.settings.quota_bytes and used + total > self.settings.quota_bytes:
+                        raise QuotaExceeded("The soft storage quota would be exceeded")
+                    await asyncio.to_thread(handle.write, data)
+            if size is not None and total != size:
+                raise BadRequest(
+                    f"The upload ended after {total} bytes but {size} bytes were declared"
+                )
+            if total <= 0:
+                raise BadRequest("Empty files are not supported")
+        except BaseException:
+            spool_path.unlink(missing_ok=True)
+            raise
+
+        if upload_id:
+            entry = self._upload_progress.get(upload_id)
+            if entry is None:
+                entry = self.begin_upload_progress(
+                    upload_id, total, name=clean, parent_id=parent["id"]
+                )
+            elif not entry["total_bytes"]:
+                entry["total_bytes"] = total
+                entry["chunks_total"] = math.ceil(total / self.settings.chunk_bytes)
+
+        async def run_upload() -> dict[str, Any]:
+            try:
+                node = await self.upload_local_file(
+                    parent["id"],
+                    spool_path,
+                    name=clean,
+                    overwrite=overwrite,
+                    upload_id=upload_id,
+                )
+                if upload_id:
+                    self.finish_upload_progress(upload_id, "done")
+                return node
+            except Exception as exc:
+                if upload_id:
+                    self.finish_upload_progress(
+                        upload_id, "error", str(getattr(exc, "message", exc))
+                    )
+                raise
+            finally:
+                spool_path.unlink(missing_ok=True)
+
+        task: asyncio.Task[dict[str, Any]] = asyncio.create_task(run_upload())
+        self._background_tasks.add(task)
+        task.add_done_callback(self._background_tasks.discard)
+        return task
 
     # -- download ----------------------------------------------------------
 

@@ -281,11 +281,12 @@ async def test_up_failure_reports_server_error_detail(tmp_path):
 
 async def test_up_renders_discord_progress_with_rich(tmp_path):
     async with cli_env(tmp_path) as env:
-        env.fake.delay = 0.1
+        env.fake.delay = 0.25
         env.ctx.out = Console(
             file=env.out_buffer,
             width=160,
             force_terminal=True,
+            force_interactive=True,
             color_system=None,
             highlight=False,
         )

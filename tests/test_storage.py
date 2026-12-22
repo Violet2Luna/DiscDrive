@@ -115,7 +115,7 @@ async def test_upload_encrypts_chunks_and_obscures_filenames(tmp_path):
     assert destination.read_bytes() == payload
 
 
-async def test_upload_stages_encrypted_chunks_before_discord(tmp_path):
+async def test_upload_streams_chunks_without_disk_staging(tmp_path):
     service, discord = build_service(tmp_path, chunk_mb=1, upload_concurrency=1)
     await service.init()
 
@@ -137,15 +137,14 @@ async def test_upload_stages_encrypted_chunks_before_discord(tmp_path):
     discord.upload_chunk = tracked  # type: ignore[method-assign]
     payload = b"z" * (2 * 1024 * 1024 + 50)
     await upload_bytes_with_id(
-        service, "root", "staged.bin", payload, upload_id="up-phase"
+        service, "root", "streamed.bin", payload, upload_id="up-phase"
     )
 
     assert snapshot_at_first_discord_upload is not None
     assert snapshot_at_first_discord_upload["stage"] == "discord"
     assert snapshot_at_first_discord_upload["status"] == "uploading"
-    assert snapshot_at_first_discord_upload["processing_bytes"] == len(payload)
-    assert snapshot_at_first_discord_upload["processing_percent"] == 100.0
-    assert snapshot_at_first_discord_upload["chunks_prepared"] == 3
+    assert snapshot_at_first_discord_upload["processing_bytes"] == 1024 * 1024
+    assert snapshot_at_first_discord_upload["chunks_prepared"] == 1
     assert snapshot_at_first_discord_upload["chunks_total"] == 3
     assert snapshot_at_first_discord_upload["discord_bytes"] == 0
 
@@ -156,7 +155,7 @@ async def test_upload_stages_encrypted_chunks_before_discord(tmp_path):
     assert done["discord_bytes"] == len(payload)
     assert done["chunks_done"] == 3
     assert done["percent"] == 100.0
-    assert list((tmp_path / "data" / "tmp").iterdir()) == []
+    assert not (tmp_path / "data" / "tmp").exists()
 
 
 async def test_overwrite_deletes_old_chunks(tmp_path):

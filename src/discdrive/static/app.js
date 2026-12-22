@@ -1344,7 +1344,14 @@ function startUpload(entry) {
 
   const xhr = new XMLHttpRequest();
   entry.xhr = xhr;
-  xhr.open("POST", "/api/upload");
+  const params = new URLSearchParams({
+    parent_id: entry.parentId,
+    name: entry.name,
+    overwrite: entry.overwrite ? "true" : "false",
+    upload_id: entry.uploadId,
+  });
+  xhr.open("POST", `/api/upload/raw?${params.toString()}`);
+  xhr.setRequestHeader("Content-Type", "application/octet-stream");
 
   xhr.upload.addEventListener("progress", (event) => {
     if (!event.lengthComputable) return;
@@ -1434,12 +1441,7 @@ function startUpload(entry) {
     pumpUploads();
   });
 
-  const form = new FormData();
-  form.append("parent_id", entry.parentId);
-  form.append("overwrite", entry.overwrite ? "true" : "false");
-  form.append("upload_id", entry.uploadId);
-  form.append("file", entry.file, entry.name);
-  xhr.send(form);
+  xhr.send(entry.file);
 }
 
 function enqueueFiles(fileList) {
