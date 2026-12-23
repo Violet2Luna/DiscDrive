@@ -249,7 +249,7 @@
       <span class="setup-mark" aria-hidden="true"><i>settings</i></span>
       <div>
         <h2 id="setupTitle">Welcome to DiscDrive</h2>
-        <p id="setupSubtitle">No configuration was found. Add your Discord webhooks and optional bot token to create <code>.env</code> and get started.</p>
+        <p id="setupSubtitle">No configuration was found. Add your Discord webhooks, optional bot token and video preview encoder to create <code>.env</code> and get started.</p>
       </div>
     </div>
 
@@ -279,6 +279,15 @@
           <button id="setupToggleToken" class="icon-btn" type="button" aria-label="Show bot token" data-tooltip="Show token"><i aria-hidden="true">visibility</i></button>
         </div>
         <span class="setup-hint">Enables attachment URL refresh, message deletion on Discord, and online bot presence.</span>
+      </div>
+
+      <div class="setup-field">
+        <label for="setupVideoEncoder" class="setup-label">Video preview encoder <span class="setup-opt">(optional)</span></label>
+        <select id="setupVideoEncoder" class="setup-input" aria-describedby="setupVideoEncoderHint">
+          <option value="libx264" selected>libx264 (CPU)</option>
+          <option value="h264_qsv">h264_qsv (Intel Quick Sync)</option>
+        </select>
+        <span id="setupVideoEncoderHint" class="setup-hint">libx264 works on any CPU. h264_qsv is faster on Intel GPUs with Quick Sync and needs FFmpeg built with QSV support.</span>
       </div>
     </div>
 

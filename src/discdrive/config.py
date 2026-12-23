@@ -13,6 +13,8 @@ from dotenv import load_dotenv
 VERSION = "0.1.0"
 APP_NAME = "DiscDrive"
 
+MEDIA_VIDEO_ENCODERS = ("libx264", "h264_qsv")
+
 _LOG_LEVELS = {"critical", "error", "warning", "info", "debug", "trace"}
 
 
@@ -298,6 +300,13 @@ def build_settings() -> Settings:
     if auth and ":" not in auth:
         raise ValueError("AUTH must use the user:password format")
 
+    media_video_encoder = _str("MEDIA_VIDEO_ENCODER", "libx264") or "libx264"
+    if media_video_encoder not in MEDIA_VIDEO_ENCODERS:
+        allowed = ", ".join(MEDIA_VIDEO_ENCODERS)
+        raise ValueError(
+            f"MEDIA_VIDEO_ENCODER must be one of {allowed}, got {media_video_encoder!r}"
+        )
+
     return Settings(
         host=host,
         port=port,
@@ -325,7 +334,7 @@ def build_settings() -> Settings:
         media_timeout=_float("MEDIA_TIMEOUT", 1800.0, 5.0),
         ffmpeg_bin=_str("FFMPEG_BIN", "ffmpeg") or "ffmpeg",
         ffprobe_bin=_str("FFPROBE_BIN", "ffprobe") or "ffprobe",
-        media_video_encoder=_str("MEDIA_VIDEO_ENCODER", "libx264") or "libx264",
+        media_video_encoder=media_video_encoder,
         media_max_height=_int("MEDIA_MAX_HEIGHT", 1080, 240),
         media_jobs=_int("MEDIA_JOBS", 2, 1, 16),
         media_prefetch=_int("MEDIA_PREFETCH", 2, 0, 8),

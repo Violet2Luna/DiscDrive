@@ -81,7 +81,7 @@
         </picture>
         <br><b>Vista previa</b>
       </p>
-      <p>Imágenes (JPEG XL con conversión automática a JPG cuando el navegador no lo admite), vídeo con cambio de pista de audio y subtítulos (Video.js 10 y remux HLS con FFmpeg en el servidor, con reproducción directa como alternativa), audio, PDF y texto/código. Las peticiones HTTP por rangos permiten avanzar rápido en vídeos y audio.</p>
+      <p>Imágenes (JPEG XL con conversión automática a JPG cuando el navegador no lo admite), vídeo con cambio de pista de audio y subtítulos (Video.js 10 y transcodificación con FFmpeg en el servidor, con reproducción directa como alternativa), audio, PDF y texto/código. Las peticiones HTTP por rangos permiten avanzar rápido en vídeos y audio.</p>
     </td>
   </tr>
   <tr>
@@ -177,9 +177,9 @@ Abre <http://localhost:3000>. En el primer arranque:
   de datos SQLite automáticamente.
 - Si `.env` no existe (o `DISCORD_WEBHOOKS` está vacío), la interfaz web muestra
   una pantalla de configuración inicial donde confirmas la copia de seguridad de
-  `discdrive.key`, añades tus URLs de webhook y el token del bot (opcional), y
-  se guarda todo en `.env` (permisos `0600`). Los cambios se aplican al momento
-  sin reiniciar.
+  `discdrive.key`, añades tus URLs de webhook, el token del bot (opcional) y el
+  codificador de vistas previas de vídeo, y se guarda todo en `.env` (permisos
+  `0600`). Los cambios se aplican al momento sin reiniciar.
 
 Si prefieres configurar manualmente antes de arrancar:
 
@@ -381,10 +381,20 @@ Todo se configura con variables de entorno, también desde `.env`.
 | `ARCHIVE_MAX_MB` | `4096` | Tamaño máximo de un ZIP generado por la interfaz. |
 | `MEDIA_CACHE_MB` | `2048` | Límite de tamaño de las vistas previas HLS en caché en `DATA_DIR/media-cache`; `0` desactiva la preparación en el servidor y usa reproducción directa. |
 | `MEDIA_TIMEOUT` | `1800` | Tiempo máximo en segundos para el trabajo de FFmpeg/ffprobe sobre un vídeo. |
+| `MEDIA_VIDEO_ENCODER` | `libx264` | Codificador H.264 para las vistas previas HLS: `libx264` (CPU) u `h264_qsv` (Intel Quick Sync). |
+| `MEDIA_MAX_HEIGHT` | `1080` | Altura máxima en píxeles de los segmentos de vista previa HLS (mínimo 240). |
+| `MEDIA_JOBS` | `2` | Trabajos de segmentos de FFmpeg que pueden ejecutarse a la vez (1-16). |
+| `MEDIA_PREFETCH` | `2` | Segmentos precargados por delante de la reproducción en cada petición (0-8). |
 | `FFMPEG_BIN` | `ffmpeg` | Binario de FFmpeg usado para las vistas previas HLS. |
 | `FFPROBE_BIN` | `ffprobe` | Binario de ffprobe usado para inspeccionar las pistas multimedia. |
 | `DISCORD_API` | `https://discord.com/api/v10` | URL base de la API, para proxies compatibles. |
 | `DELETE_ORPHANS` | `true` | Borra mensajes de Discord al eliminar archivos; requiere token de bot. |
+
+`MEDIA_VIDEO_ENCODER` solo acepta `libx264` y `h264_qsv`; cualquier otro valor
+detiene el arranque con un error. Los segmentos en caché de
+`DATA_DIR/media-cache` conservan el codificador con el que se generaron, así que
+borra esa carpeta para reconstruir las vistas previas tras cambiar de
+codificador.
 
 `QUOTA_GB` y `MAX_UPLOAD_MB` son comprobaciones blandas de DiscDrive; Discord no
 las aplica.
@@ -404,12 +414,13 @@ las aplica.
 4. Las descargas se transmiten fragmento a fragmento desde la CDN de Discord y
    se descifran al vuelo. Los rangos HTTP se traducen a los fragmentos
    correspondientes, así que se puede avanzar en vídeos y audio.
-5. Para las vistas previas de vídeo, FFmpeg (si está instalado) convierte el
-   archivo una vez en un flujo HLS en caché con una pista de audio separada por
-   cada pista de audio y subtítulos WebVTT para los subtítulos de texto. Video.js
-   en el navegador permite cambiar entre ellos; sin FFmpeg o con archivos no
-   compatibles la interfaz usa la reproducción directa, y la caché se elimina por
-   uso menos reciente cuando supera `MEDIA_CACHE_MB`.
+5. Para las vistas previas de vídeo, FFmpeg (si está instalado) recodifica el
+   archivo en segmentos HLS en caché (vídeo H.264, audio AAC) con una pista de
+   audio separada por cada pista de audio y subtítulos WebVTT para los subtítulos
+   de texto. `MEDIA_VIDEO_ENCODER` elige entre `libx264` (CPU) y `h264_qsv`
+   (Intel Quick Sync). Video.js en el navegador permite cambiar entre pistas; sin
+   FFmpeg o con archivos no compatibles la interfaz usa la reproducción directa,
+   y la caché se elimina por uso menos reciente cuando supera `MEDIA_CACHE_MB`.
 6. Si hay un token de bot configurado, se renuevan las URLs firmadas caducadas,
    se borran los mensajes de Discord al eliminar archivos y la conexión de
    gateway mantiene al bot online. Mientras hay subidas, esa conexión cambia el
@@ -505,10 +516,10 @@ primer nivel si dos elementos seleccionados se llaman igual.
   Video.js 10 vienen de jsDelivr/Google Fonts. Si necesitas un despliegue
   sin Internet, aloja esos recursos y actualiza `static/index.html` y el CSP
   de `middleware.py`.
-- **Las vistas previas de vídeo usan disco local y CPU.** FFmpeg descarga el
-  archivo en `DATA_DIR/media-cache`, lo remux a HLS y elimina el archivo
-  después. La primera vista previa de un vídeo grande puede tardar, y la
-  caché se limita con `MEDIA_CACHE_MB`.
+- **Las vistas previas de vídeo usan disco local y capacidad de proceso.**
+  FFmpeg lee el archivo, lo codifica a HLS en `DATA_DIR/media-cache` y elimina
+  el archivo después. La primera vista previa de un vídeo grande puede tardar, y
+  la caché se limita con `MEDIA_CACHE_MB`.
 - **No es un servicio de Internet.** No hay cuentas, permisos por usuario ni
   registro de auditoría. Úsalo en una red de confianza o detrás de un proxy con
   autenticación.

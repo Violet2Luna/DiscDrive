@@ -325,6 +325,16 @@ def test_first_run_creates_db_key_and_completes_setup(tmp_path):
         )
         assert bad_token.status_code == 400
 
+        bad_encoder = client.post(
+            "/api/setup",
+            json={
+                "webhooks": "https://discord.test/api/webhooks/1/a",
+                "video_encoder": "hevc_nvenc",
+            },
+        )
+        assert bad_encoder.status_code == 400
+        assert not env_path.exists()
+
         done = client.post(
             "/api/setup",
             json={
@@ -333,6 +343,7 @@ def test_first_run_creates_db_key_and_completes_setup(tmp_path):
                     "https://discord.test/api/webhooks/2/b"
                 ),
                 "bot_token": "secret-bot-token",
+                "video_encoder": "h264_qsv",
             },
         )
         assert done.status_code == 200
@@ -353,6 +364,7 @@ def test_first_run_creates_db_key_and_completes_setup(tmp_path):
             "https://discord.test/api/webhooks/2/b"
         ) in env_text
         assert "DISCORD_BOT_TOKEN=secret-bot-token" in env_text
+        assert "MEDIA_VIDEO_ENCODER=h264_qsv" in env_text
 
         conflict = client.post(
             "/api/setup",

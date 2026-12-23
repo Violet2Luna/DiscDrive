@@ -13,7 +13,12 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
-from discdrive.config import VERSION, Settings, write_env_file
+from discdrive.config import (
+    MEDIA_VIDEO_ENCODERS,
+    VERSION,
+    Settings,
+    write_env_file,
+)
 from discdrive.db import ROOT_ID
 from discdrive.errors import BadRequest, Conflict, NotFound
 from discdrive.media import MediaService
@@ -51,6 +56,7 @@ class NodeUpdate(BaseModel):
 class SetupRequest(BaseModel):
     webhooks: str | list[str]
     bot_token: str = ""
+    video_encoder: str = "libx264"
 
 
 def _parse_setup_webhooks(raw: str | list[str]) -> tuple[str, ...]:
@@ -134,6 +140,10 @@ async def complete_setup(
     bot_token = payload.bot_token.strip()
     if any(ch in bot_token for ch in ("\r", "\n", "\x00")):
         raise BadRequest("Bot token must not contain newlines or control characters")
+    video_encoder = payload.video_encoder.strip() or "libx264"
+    if video_encoder not in MEDIA_VIDEO_ENCODERS:
+        allowed = ", ".join(MEDIA_VIDEO_ENCODERS)
+        raise BadRequest(f"Video encoder must be one of {allowed}")
 
     env_path = settings.resolved_env_path
     try:
@@ -142,6 +152,7 @@ async def complete_setup(
             {
                 "DISCORD_WEBHOOKS": ",".join(webhooks),
                 "DISCORD_BOT_TOKEN": bot_token,
+                "MEDIA_VIDEO_ENCODER": video_encoder,
             },
         )
     except ValueError as exc:
@@ -151,6 +162,7 @@ async def complete_setup(
         settings,
         webhooks=webhooks,
         bot_token=bot_token,
+        media_video_encoder=video_encoder,
         env_path=env_path,
     )
     apply_settings = getattr(request.app.state, "apply_settings", None)

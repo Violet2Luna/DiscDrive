@@ -27,6 +27,7 @@ const dom = {
   setupWebhooks: $("setupWebhooks"),
   setupBotToken: $("setupBotToken"),
   setupToggleToken: $("setupToggleToken"),
+  setupVideoEncoder: $("setupVideoEncoder"),
   setupError: $("setupError"),
   setupEnvPath: $("setupEnvPath"),
   setupSubmit: $("setupSubmit"),
@@ -1909,7 +1910,7 @@ function renderNativeVideo(item, token) {
 }
 
 async function loadVideoPreview(item, token) {
-  setPreviewLoading("Preparing video (downloading the file and remuxing with FFmpeg)…");
+  setPreviewLoading("Preparing video (downloading the file and encoding with FFmpeg)…");
   let infoPromise;
   try {
     infoPromise = api(`/api/files/${encodeURIComponent(item.id)}/media`);
@@ -2820,6 +2821,9 @@ if (dom.setupForm) {
     showSetupError("");
     const webhooks = dom.setupWebhooks ? dom.setupWebhooks.value.trim() : "";
     const botToken = dom.setupBotToken ? dom.setupBotToken.value.trim() : "";
+    const videoEncoder = dom.setupVideoEncoder
+      ? dom.setupVideoEncoder.value
+      : "libx264";
     if (!dom.setupKeyAck || !dom.setupKeyAck.checked) {
       showSetupError(
         "Confirm that you have saved a backup copy of discdrive.key in a safe place.",
@@ -2839,7 +2843,11 @@ if (dom.setupForm) {
       const data = await api("/api/setup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ webhooks, bot_token: botToken }),
+        body: JSON.stringify({
+          webhooks,
+          bot_token: botToken,
+          video_encoder: videoEncoder,
+        }),
       });
       state.config = data.config;
       if (state.config && state.config.key_path) {
